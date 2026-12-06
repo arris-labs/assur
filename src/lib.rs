@@ -4,8 +4,6 @@
 
 use std::{error::Error, fmt};
 
-// The batch solver will use this kernel in the next plan step.
-#[cfg(test)]
 mod concentric;
 #[cfg(test)]
 extern crate self as assur;
@@ -14,10 +12,14 @@ extern crate self as assur;
 mod fixture;
 
 mod model;
+mod solve;
 
 pub use model::{
     Assembly, AxisReference, Body, BodyId, ConcentricMate, MateId, Placements, Pose, PoseError,
     ReferenceId, Tolerances, ValidationError,
+};
+pub use solve::{
+    FreedomReport, InconclusiveReason, MateReport, SolveOptions, SolveOutcome, SolveReport, solve,
 };
 
 #[cfg(feature = "python")]

@@ -4,6 +4,8 @@
 
 - Added Rust assembly records for rigid poses, directed axis references and
   same-sense concentric mates, with typed input validation.
+- Added Rust batch solving for concentric mates with geometric measurements,
+  local freedom at satisfied poses and a typed inconclusive outcome.
 
 ## 0.1.0
 

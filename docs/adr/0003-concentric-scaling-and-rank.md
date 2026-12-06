@@ -40,6 +40,24 @@ for the angle. A mate satisfies the pose when both deviations fall at
 or below their respective tolerances. The scaled equality residuals
 drive the numerical iteration. The measurements determine convergence.
 
+The batch solver minimizes the sum of squared residual entries in ascending
+mate ID order. Its columns follow ascending free-body IDs. Each trial solves
+`(J Jᵀ + λ I) y = −r` by Cholesky factorization, then applies the tangent
+increment `Jᵀ y`. This is the damped least-squares solution with penalty
+`λ ‖δ‖²` on the scaled tangent. Begin with `λ = 1e-3`. Accept a trial
+when it satisfies every mate or reduces the squared residual norm.
+Divide damping by ten on acceptance, down to `1e-12`, and multiply it by
+ten on rejection, up to `1e12`. Rejected trials consume the caller's
+iteration budget and preserve the last accepted placements. The default
+budget is 64 trials. Check the initial placements before applying a trial,
+including with a zero budget.
+
+An unconverged report distinguishes an exhausted budget from a stalled
+iteration. Return the last accepted placements with separate geometric
+deviations per mate. An out-of-range deviation is absent. The
+scaled residual can remain usable when the deviation in caller units
+overflows.
+
 For rank, normalize the scaled Jacobian by its largest absolute entry
 and apply Gaussian elimination with complete pivoting. Choose the
 largest absolute pivot in the remaining submatrix and break exact ties
@@ -48,6 +66,14 @@ largest remaining pivot is at or below `1e-10`. A zero matrix has rank
 zero. Near rank loss, a pivot crossing the cutoff changes the reported
 instantaneous nullity. Finite motion at such a pose requires separate
 analysis.
+
+Report freedom at satisfied poses. If the full Jacobian has rank `r`
+and removing one free body's columns leaves rank `r_other`, its local
+freedom is `6 − (r − r_other)`. The rank difference counts equality
+constraints on that body's velocities after allowing the other bodies
+to move. Both rank calculations use the full Jacobian's scale for the
+cutoff. Clamp the body's result to its six tangent dimensions near the
+cutoff.
 
 ## Worked fixture
 

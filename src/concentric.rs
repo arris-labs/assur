@@ -104,7 +104,7 @@ pub(super) fn evaluate(
         .into_iter()
         .chain(jacobian_a.into_iter().flatten())
         .chain(jacobian_b.into_iter().flatten())
-        .chain([linear_deviation, angular_deviation])
+        .chain([angular_deviation])
         .all(f64::is_finite)
     {
         return None;
@@ -118,19 +118,33 @@ pub(super) fn evaluate(
     })
 }
 
-/// Numerical rank of a finite, rectangular scaled Jacobian.
-pub(super) fn numerical_rank(jacobian: &[Vec<f64>]) -> usize {
-    let scale = jacobian
+/// Maximum absolute entry of a finite Jacobian.
+pub(super) fn jacobian_scale(jacobian: &[Vec<f64>]) -> f64 {
+    jacobian
         .iter()
         .flatten()
         .map(|value| value.abs())
-        .fold(0.0, f64::max);
+        .fold(0.0, f64::max)
+}
+
+/// Numerical rank with an optional body block omitted, at the full matrix's cutoff.
+pub(super) fn numerical_rank(
+    jacobian: &[Vec<f64>],
+    scale: f64,
+    omitted_body: Option<usize>,
+) -> usize {
     if scale == 0.0 {
         return 0;
     }
     let mut matrix: Vec<Vec<f64>> = jacobian
         .iter()
-        .map(|row| row.iter().map(|value| value / scale).collect())
+        .map(|row| {
+            row.iter()
+                .enumerate()
+                .filter(|(column, _)| Some(column / TANGENT_DIMENSION) != omitted_body)
+                .map(|(_, value)| value / scale)
+                .collect()
+        })
         .collect();
     let columns = matrix[0].len();
     for diagonal in 0..matrix.len().min(columns) {
@@ -294,7 +308,7 @@ mod tests {
                 );
                 if candidate.name == "aligned" {
                     let rows = evaluation.jacobian_b.map(|row| row.to_vec());
-                    assert_eq!(numerical_rank(&rows), 4);
+                    assert_eq!(numerical_rank(&rows, jacobian_scale(&rows), None), 4);
                     assert!(rows.iter().all(|row| row[2] == 0.0 && row[5] == 0.0));
                 }
             }
@@ -367,9 +381,13 @@ mod tests {
         for units in [1.0, 1000.0] {
             let near_dependent =
                 |delta| vec![vec![units, units], vec![units, units * (1.0 + delta)]];
-            assert_eq!(numerical_rank(&near_dependent(1e-9)), 2);
-            assert_eq!(numerical_rank(&near_dependent(1e-11)), 1);
+            let rank = |delta| {
+                let rows = near_dependent(delta);
+                numerical_rank(&rows, jacobian_scale(&rows), None)
+            };
+            assert_eq!(rank(1e-9), 2);
+            assert_eq!(rank(1e-11), 1);
         }
-        assert_eq!(numerical_rank(&[vec![0.0; 6]; 1]), 0);
+        assert_eq!(numerical_rank(&[vec![0.0; 6]; 1], 0.0, None), 0);
     }
 }

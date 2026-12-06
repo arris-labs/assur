@@ -1,12 +1,141 @@
 use std::f64::consts::PI;
 
-use assur::{Placements, Pose, PoseError, ValidationError};
+use assur::{
+    FreedomReport, InconclusiveReason, Placements, Pose, PoseError, SolveOptions, SolveOutcome,
+    ValidationError, solve,
+};
 use assur_check::{CheckError, check};
 
 #[path = "../../../tests/fixtures/concentric.rs"]
 mod support;
 
 use support::concentric_fixture;
+
+#[test]
+fn solves_the_displaced_shaft_in_both_unit_systems_regardless_of_record_order() {
+    let (authored, _) = concentric_fixture();
+    for units_per_metre in [1.0, 1000.0] {
+        let mut assembly = authored.clone();
+        for body in &mut assembly.bodies {
+            body.pose.translation = body.pose.translation.map(|value| value * units_per_metre);
+        }
+        for axis in &mut assembly.references {
+            axis.origin = axis.origin.map(|value| value * units_per_metre);
+        }
+        assembly.tolerances.linear *= units_per_metre;
+        let options = SolveOptions::default();
+        let solution = solve(&assembly, options).unwrap();
+        assert_eq!(solution.outcome, SolveOutcome::Satisfied);
+        assert_eq!(solution.placements[&10], assembly.bodies[0].pose);
+        let [x, y, _] = solution.placements[&20].translation;
+        assert!((x - 5.0 * units_per_metre).abs() <= assembly.tolerances.linear);
+        assert!(y.abs() <= assembly.tolerances.linear);
+        let checked = check(&assembly, &solution.placements).unwrap();
+        assert!(checked.is_satisfied());
+        let [measurement] = checked.mates.as_slice() else {
+            panic!("expected one independent measurement");
+        };
+        let [mate] = solution.mates.as_slice() else {
+            panic!("expected one solver measurement");
+        };
+        assert_eq!(
+            (
+                mate.mate,
+                mate.reference_a,
+                mate.reference_b,
+                mate.body_a,
+                mate.body_b
+            ),
+            (100, 11, 21, 10, 20)
+        );
+        assert!(mate.satisfied);
+        let linear = mate.linear_deviation.unwrap();
+        let angular = mate.angular_deviation.unwrap();
+        assert!(linear <= assembly.tolerances.linear);
+        assert!(angular <= assembly.tolerances.angular);
+        assert!((linear - measurement.linear_deviation).abs() < 1e-14 * units_per_metre);
+        assert!((angular - measurement.angular_deviation).abs() < 1e-14);
+        assert_eq!(
+            solution.freedom,
+            Some(FreedomReport {
+                rank: 4,
+                mechanism_dof: 2,
+                body_dof: [(10, 0), (20, 2)].into(),
+            })
+        );
+
+        assembly.bodies.reverse();
+        assembly.references.reverse();
+        let reordered = solve(&assembly, options).unwrap();
+        assert_eq!(reordered, solution);
+        for (body, pose) in solution.placements {
+            assert_eq!(
+                pose.canonical_bytes(),
+                reordered.placements[&body].canonical_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn zero_iteration_budget_reports_initial_deviations_and_placements() {
+    let (assembly, _) = concentric_fixture();
+    let initial: Placements = assembly
+        .bodies
+        .iter()
+        .map(|body| (body.id, body.pose))
+        .collect();
+    let report = solve(&assembly, SolveOptions { max_iterations: 0 }).unwrap();
+    assert_eq!(
+        report.outcome,
+        SolveOutcome::Inconclusive(InconclusiveReason::IterationLimit)
+    );
+    assert_eq!(report.placements, initial);
+    assert_eq!(report.freedom, None);
+    let [mate] = report.mates.as_slice() else {
+        panic!("expected one mate measurement");
+    };
+    assert_eq!(mate.mate, 100);
+    assert!(!mate.satisfied);
+    assert!((mate.linear_deviation.unwrap() - 5.0_f64.sqrt()).abs() < 1e-14);
+    assert!((mate.angular_deviation.unwrap() - PI / 6.0).abs() < 1e-14);
+}
+
+#[test]
+fn an_exactly_flipped_axis_stalls_without_claiming_conflict() {
+    let (mut assembly, candidates) = concentric_fixture();
+    let flipped = candidates
+        .into_iter()
+        .find(|candidate| candidate.name == "flipped")
+        .unwrap();
+    assembly.bodies[1].pose = flipped.shaft_pose.into();
+    let report = solve(&assembly, SolveOptions::default()).unwrap();
+    assert_eq!(
+        report.outcome,
+        SolveOutcome::Inconclusive(InconclusiveReason::Stalled)
+    );
+    assert_eq!(report.placements[&20], assembly.bodies[1].pose);
+    assert_eq!(report.mates[0].angular_deviation, Some(PI));
+    assert!(!report.mates[0].satisfied);
+}
+
+#[test]
+fn finite_input_with_an_out_of_range_distance_keeps_the_angular_measurement() {
+    let (mut assembly, _) = concentric_fixture();
+    assembly.references[0].origin[0] = f64::MAX;
+    assembly.bodies[1].pose.translation[0] = -f64::MAX;
+    let report = solve(&assembly, SolveOptions { max_iterations: 0 }).unwrap();
+    assert_eq!(
+        report.outcome,
+        SolveOutcome::Inconclusive(InconclusiveReason::IterationLimit)
+    );
+    assert_eq!(report.placements[&20], assembly.bodies[1].pose);
+    let mate = report.mates[0];
+    assert_eq!(mate.mate, 100);
+    assert_eq!(mate.linear_deviation, None);
+    assert!((mate.angular_deviation.unwrap() - PI / 6.0).abs() < 1e-14);
+    assert!(!mate.satisfied);
+}
 
 #[test]
 fn measures_known_candidates_against_mate_100() {
@@ -128,9 +257,10 @@ fn rotates_a_body_local_axis_origin_before_translating() {
 #[test]
 fn rejects_malformed_records_with_caller_ids() {
     let (mut assembly, _) = concentric_fixture();
+    let options = SolveOptions::default();
     assembly.bodies[1].pose.translation[0] = f64::INFINITY;
     assert_eq!(
-        assembly.validate(),
+        solve(&assembly, options),
         Err(ValidationError::InvalidPose {
             body: 20,
             error: PoseError::NonFiniteTranslation
@@ -140,14 +270,14 @@ fn rejects_malformed_records_with_caller_ids() {
 
     assembly.references[1].direction = [0.0; 3];
     assert_eq!(
-        assembly.validate(),
+        solve(&assembly, options),
         Err(ValidationError::ZeroAxisDirection { reference: 21 })
     );
     assembly.references[1].direction[2] = 1.0;
 
     assembly.bodies.pop();
     assert_eq!(
-        assembly.validate(),
+        solve(&assembly, options),
         Err(ValidationError::MissingBody {
             reference: 21,
             body: 20

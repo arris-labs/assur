@@ -57,7 +57,7 @@ Step 4 verifies digest parity.
   analytic Jacobian. Compare with finite differences at displaced and tilted
   poses using the same update convention. Verify rank 4 at the hand-authored
   aligned pose. Run `cargo test --locked -p assur --lib concentric`.
-- [ ] Step 3 **[3]** — Add the f64 damped least-squares batch solve.
+- [x] Step 3 **[3]** — Add the f64 damped least-squares batch solve.
   Report stable placements, separate measured deviations, local freedom
   and a distinct inconclusive outcome for exhausted iterations. Check solved
   poses through the independent checker. Exercise malformed input, a zero
