@@ -84,7 +84,7 @@ changes to either application's saved records.
   integration gate open. Extend the existing interaction idea if a
   product or API decision is needed. A reduced gap replay should
   reproduce the observed behavior and state the desired behavior.
-- [ ] Step 4 **[2]** — Re-run the pinned adapter and kernel-free Rust
+- [x] Step 4 **[2]** — Re-run the pinned adapter and kernel-free Rust
   replay and record their commands, revisions and verdicts. If the
   replay exercises the full interaction contract, add its supported
   public path to the installed-wheel replay in
@@ -309,6 +309,63 @@ respectively, and perform no drive trials. Each batch call has a budget of
 The [interaction idea](../ideas/slider-crank-drive.md#arm-trace-follow-up)
 records the remaining contract decision for the first moving preview and
 the angular drift after the edit.
+
+## Step 4 verification
+
+Replayed ArriX `8b5b73876b773208427b58cf1b67f7233a5e84ef` and Assur
+`07cd7bcc4fde1ef7d3cbf6e8cb7b0dbafb63476c` from the Assur repo root.
+
+```sh
+set -e
+run_dir=$(mktemp -d /tmp/assur-cycle-2-step-4.XXXXXX)
+for run in a b; do
+  ARRIX_ARM_TRACE_DIR="$run_dir/$run" \
+    ../arrix/scripts/heavy cargo test --locked --manifest-path ../arrix/Cargo.toml \
+    -j 6 -p arrix-app --lib joint_drag_capture::capture_arm_drag -- --ignored --exact
+done
+fixture=tests/fixtures/cycle-2-consumer-trace.json
+cmp "$run_dir/a/trace.json" "$run_dir/b/trace.json"
+cmp "$run_dir/a/trace.json" "$fixture"
+sha256sum "$run_dir/a/trace.json" "$run_dir/b/trace.json" "$fixture"
+cargo test --locked -p assur-check --test consumer_trace -- --nocapture --test-threads=1
+```
+
+Both captures passed and matched the frozen fixture byte for byte.
+All three trace files had SHA-256
+`e4b27932dd668bbc56c82de66723e6233d7b8e355043dc036962433fa8e16342`.
+The three ArriX acceptance commands above also passed with
+`../arrix/scripts/heavy` and `-j 6` (five tests total).
+All five Rust tests passed. The independent checker accepted the eight
+consumer poses and rejected hinge 200 alone in the 0.1 mm corruption.
+The batch replay preserved all eight proposed placements with rank 10
+and mechanism DoF 2.
+
+The first missing operation remains the hinge drive from `0` to `π/4`
+with horn spin held at `π/6`. Reproduce it with
+`cargo test --locked -p assur-check --test consumer_trace first_moving_preview_requires_an_open_chain_drive -- --exact --nocapture`.
+The reduced two-revolute arm reproduces both typed session setup errors
+and the unchanged hinge at `0` from `solve_mixed`. After the width edit,
+the checked batch solve from the released pose again satisfied both mates
+and returned hinge `1.5987619175 rad` and spin `0.4909434291 rad`. The
+ArriX reference retained `π/2` and `π/6`. Cycle 2 consumer integration
+remains open pending the [interaction decision](../ideas/slider-crank-drive.md#arm-trace-follow-up).
+The installed-wheel and native/Wasm trace extensions require a complete
+interaction replay.
+
+### Rerun timings
+
+On Ubuntu 24.04.5 (Linux 7.0.0-44-generic, x86-64, Ryzen 9 7950X) with
+Rust 1.99.0 (`b940084d7`), ArriX's optimized test profile recorded
+preview forward kinematics of 3.76–15.46 μs in `timing.json`. Release
+took 2.34–2.64 ms and the width edit took 386–389 ms from submission to
+the session's finished event. ArriX forward kinematics has no iterative
+solve budget.
+
+In Assur's unoptimized test profile, the eight batch proposal calls took
+111–183 μs, the reduced arm batch call took 150 μs, and the width edit
+from release took 358 μs. The slider-crank and shaft-spin setup errors
+took 25 μs and 11 μs, respectively. These Assur measurements cover only
+the entry point calls. Each batch call had a budget of 64 trials.
 
 ## Docs to update on completion
 
