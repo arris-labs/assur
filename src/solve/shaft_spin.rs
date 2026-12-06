@@ -11,6 +11,7 @@ use std::f64::consts::PI;
 use std::fmt;
 
 /// The two hard mates and body-local directions that define zero spin.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShaftSpinSpec {
     pub concentric_mate: MateId,
@@ -22,6 +23,7 @@ pub struct ShaftSpinSpec {
 }
 
 /// Accepted shaft pose, hard-mate measurements and active equality freedom.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShaftSpinReport {
     pub placements: Placements,
@@ -37,6 +39,7 @@ pub struct ShaftSpinReport {
 }
 
 /// Why a well-formed drive request did not advance the session.
+#[cfg_attr(feature = "python", pyo3::pyclass(eq, frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShaftSpinRejection {
     BranchAmbiguity,

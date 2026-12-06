@@ -1,10 +1,15 @@
-use pyo3::{create_exception, exceptions::PyValueError, prelude::*};
+use pyo3::{
+    create_exception,
+    exceptions::{PyRuntimeError, PyValueError},
+    prelude::*,
+};
 
 use crate::{
     Assembly, AxisReference, Body, BodyId, ConcentricMate, FreedomReport, InconclusiveReason, Mate,
     MateId, MateReport, MixedAssembly, Placements, PlaneReference, PointReference, Pose, PoseError,
-    Reference, ReferenceId, SignedPointPlaneDistanceMate, SolveOptions, SolveReport, Tolerances,
-    ValidationError as AssemblyValidationError,
+    Reference, ReferenceId, ShaftSpinError as SpinError, ShaftSpinRejection, ShaftSpinReport,
+    ShaftSpinSession, ShaftSpinSpec, SignedPointPlaneDistanceMate, SolveOptions, SolveReport,
+    Tolerances, ValidationError as AssemblyValidationError,
 };
 
 create_exception!(
@@ -12,6 +17,18 @@ create_exception!(
     ValidationError,
     PyValueError,
     "Invalid assembly records."
+);
+create_exception!(
+    assur,
+    ShaftSpinError,
+    PyValueError,
+    "Invalid shaft spin input."
+);
+create_exception!(
+    assur,
+    ShaftSpinRejected,
+    PyRuntimeError,
+    "A shaft drive request left the accepted state intact."
 );
 
 /// Return the translation that moves `moving` to `fixed` with its rotation held.
@@ -218,6 +235,89 @@ impl MixedAssembly {
     }
 }
 
+#[pymethods]
+impl ShaftSpinSpec {
+    #[new]
+    fn new(
+        concentric_mate: MateId,
+        shoulder_mate: MateId,
+        bore_direction: [f64; 3],
+        shaft_direction: [f64; 3],
+    ) -> Self {
+        Self {
+            concentric_mate,
+            shoulder_mate,
+            bore_direction,
+            shaft_direction,
+        }
+    }
+
+    #[getter]
+    fn concentric_mate(&self) -> MateId {
+        self.concentric_mate
+    }
+
+    #[getter]
+    fn shoulder_mate(&self) -> MateId {
+        self.shoulder_mate
+    }
+
+    #[getter]
+    fn bore_direction(&self) -> (f64, f64, f64) {
+        self.bore_direction.into()
+    }
+
+    #[getter]
+    fn shaft_direction(&self) -> (f64, f64, f64) {
+        self.shaft_direction.into()
+    }
+}
+
+/// Drive a seated shaft about the bore of its grounded housing.
+#[pyclass(name = "ShaftSpinSession", module = "assur")]
+struct PyShaftSpinSession {
+    session: ShaftSpinSession,
+}
+
+#[pymethods]
+impl PyShaftSpinSession {
+    #[new]
+    fn new(py: Python<'_>, assembly: &MixedAssembly, spec: &ShaftSpinSpec) -> PyResult<Self> {
+        match py.detach(|| ShaftSpinSession::new(assembly, *spec)) {
+            Ok(session) => Ok(Self { session }),
+            Err(error) => Err(spin_error(py, error)?),
+        }
+    }
+
+    /// Return a snapshot of the last accepted state.
+    fn report(&self) -> ShaftSpinReport {
+        self.session.report().clone()
+    }
+
+    /// Drive to a principal angle in radians along the nearest arc.
+    #[pyo3(signature = (angle, *, max_iterations=None))]
+    fn drive_to(
+        &mut self,
+        py: Python<'_>,
+        angle: f64,
+        max_iterations: Option<usize>,
+    ) -> PyResult<ShaftSpinReport> {
+        match py.detach(|| {
+            self.session
+                .drive_to(angle, solve_options(max_iterations))
+                .cloned()
+        }) {
+            Ok(report) => Ok(report),
+            Err(error) => Err(spin_error(py, error)?),
+        }
+    }
+
+    /// Clear the drive at the accepted placements.
+    fn release(&mut self) -> ShaftSpinReport {
+        self.session.release().clone()
+    }
+}
+
 #[pyclass(name = "SolveOutcome", eq, frozen, module = "assur")]
 #[derive(Clone, Copy, PartialEq)]
 enum PySolveOutcome {
@@ -293,6 +393,88 @@ fn validation_error(py: Python<'_>, error: AssemblyValidationError) -> PyResult<
     Ok(exception)
 }
 
+fn spin_error(py: Python<'_>, error: SpinError) -> PyResult<PyErr> {
+    use SpinError::*;
+    let exception = match error {
+        InvalidAssembly(error) => return validation_error(py, error),
+        Rejected(reason) => {
+            let exception = ShaftSpinRejected::new_err(error.to_string());
+            exception.value(py).setattr("reason", reason)?;
+            return Ok(exception);
+        }
+        _ => ShaftSpinError::new_err(error.to_string()),
+    };
+    let instance = exception.value(py);
+    for name in [
+        "mate",
+        "body",
+        "reference",
+        "bodies",
+        "bore",
+        "plane",
+        "count",
+        "rank",
+    ] {
+        instance.setattr(name, py.None())?;
+    }
+    let kind = match error {
+        MissingMate { mate } => {
+            instance.setattr("mate", mate)?;
+            "missing_mate"
+        }
+        ExpectedConcentricMate { mate } => {
+            instance.setattr("mate", mate)?;
+            "expected_concentric_mate"
+        }
+        ExpectedShoulderMate { mate } => {
+            instance.setattr("mate", mate)?;
+            "expected_shoulder_mate"
+        }
+        UnsupportedBodyCount { count } => {
+            instance.setattr("count", count)?;
+            "unsupported_body_count"
+        }
+        UnsupportedMateCount { count } => {
+            instance.setattr("count", count)?;
+            "unsupported_mate_count"
+        }
+        InvalidGrounding { bodies: [a, b] } => {
+            instance.setattr("bodies", (a, b))?;
+            "invalid_grounding"
+        }
+        InvalidMateTopology {
+            mate,
+            bodies: [a, b],
+        } => {
+            instance.setattr("mate", mate)?;
+            instance.setattr("bodies", (a, b))?;
+            "invalid_mate_topology"
+        }
+        NonparallelShoulder { bore, plane } => {
+            instance.setattr("bore", bore)?;
+            instance.setattr("plane", plane)?;
+            "nonparallel_shoulder"
+        }
+        InvalidRegistration { body, reference } => {
+            instance.setattr("body", body)?;
+            instance.setattr("reference", reference)?;
+            "invalid_registration"
+        }
+        UnsatisfiedStart { mate } => {
+            instance.setattr("mate", mate)?;
+            "unsatisfied_start"
+        }
+        IrregularStart { rank } => {
+            instance.setattr("rank", rank)?;
+            "irregular_start"
+        }
+        InvalidTarget => "invalid_target",
+        InvalidAssembly(_) | Rejected(_) => return Ok(exception),
+    };
+    instance.setattr("kind", kind)?;
+    Ok(exception)
+}
+
 /// Solve same-sense concentric mates from their authored poses.
 ///
 /// The trial budget includes rejected updates. A zero budget measures the
@@ -305,9 +487,7 @@ fn solve(
     assembly: &Assembly,
     max_iterations: Option<usize>,
 ) -> PyResult<PySolveReport> {
-    let options = max_iterations.map_or_else(SolveOptions::default, |max_iterations| {
-        SolveOptions { max_iterations }
-    });
+    let options = solve_options(max_iterations);
     solve_report(py, py.detach(|| crate::solve(assembly, options)))
 }
 
@@ -324,10 +504,14 @@ fn solve_mixed(
     assembly: &MixedAssembly,
     max_iterations: Option<usize>,
 ) -> PyResult<PySolveReport> {
-    let options = max_iterations.map_or_else(SolveOptions::default, |max_iterations| {
-        SolveOptions { max_iterations }
-    });
+    let options = solve_options(max_iterations);
     solve_report(py, py.detach(|| crate::solve_mixed(assembly, options)))
+}
+
+fn solve_options(max_iterations: Option<usize>) -> SolveOptions {
+    max_iterations.map_or_else(SolveOptions::default, |max_iterations| SolveOptions {
+        max_iterations,
+    })
 }
 
 fn solve_report(
@@ -373,5 +557,12 @@ fn assur(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<MateReport>()?;
     module.add_class::<FreedomReport>()?;
     module.add_class::<PoseError>()?;
-    module.add("ValidationError", module.py().get_type::<ValidationError>())
+    module.add_class::<ShaftSpinSpec>()?;
+    module.add_class::<PyShaftSpinSession>()?;
+    module.add_class::<ShaftSpinReport>()?;
+    module.add_class::<ShaftSpinRejection>()?;
+    let py = module.py();
+    module.add("ValidationError", py.get_type::<ValidationError>())?;
+    module.add("ShaftSpinError", py.get_type::<ShaftSpinError>())?;
+    module.add("ShaftSpinRejected", py.get_type::<ShaftSpinRejected>())
 }

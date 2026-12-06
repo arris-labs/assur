@@ -17,6 +17,9 @@
 - Added Rust `ValidationError` variants for malformed point and plane
   geometry, non-finite targets and wrong endpoint kinds. Update exhaustive
   matches to handle these variants.
+- Added `ShaftSpinSession` in Rust and Python to drive a seated shaft to a
+  signed angle and release it at the driven pose. Rejected steps report
+  their reason and preserve the last accepted pose for retry.
 
 ## 0.1.0
 

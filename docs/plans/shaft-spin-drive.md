@@ -123,12 +123,19 @@ The following contract follows [ADR 0005](../adr/0005-shaft-spin-drive.md).
   in metres and
   `a08fed5b94bb573f9c328a354f254aee927e15e5b5ef04b4b29a2082490bb96b`
   in millimetres.
-- [ ] Step 6 **[2]** — Bind the session and reports in `src/python.rs`,
+- [x] Step 6 **[2]** — Bind the session and reports in `src/python.rs`,
   update `assur.pyi` and replay the shared fixture in
   `tests/python/test_spin.py`. Assert typed errors, rollback with retry,
   ranks, marker position and release from the installed wheel. Add Rust
   and Python examples to `README.md` and an Unreleased entry to
   `CHANGELOG.md`. Run the minimum-version and shared checks below.
+  The Python session returns immutable report snapshots. Malformed
+  assembly records raise the existing `ValidationError`. Invalid spin
+  input raises `ShaftSpinError` with a `kind` and applicable caller IDs.
+  Rejected drives raise `ShaftSpinRejected` with a `ShaftSpinRejection`
+  reason. The installed-wheel replay passed in both units on Python
+  3.10.18 and 3.13.14, Rust 1.85.0 passed the all-features workspace
+  tests, and the shared gate reproduced the step 5 digests.
 
 ## Acceptance
 

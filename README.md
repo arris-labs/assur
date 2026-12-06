@@ -152,7 +152,7 @@ assert_eq!(report.outcome, SolveOutcome::Satisfied);
 let [x, y, z] = report.placements[&20].translation;
 assert!((x - 5.0).hypot(y) <= assembly.tolerances.linear);
 assert!((z - 2.0).abs() <= assembly.tolerances.linear);
-assert_eq!(report.freedom.unwrap().mechanism_dof, 1);
+assert_eq!(report.freedom.as_ref().unwrap().mechanism_dof, 1);
 ```
 
 ### Python
@@ -193,6 +193,76 @@ assert report.freedom.mechanism_dof == 1
 ```
 
 [Rust assembly records](src/model.rs) · [Rust solve reports](src/solve.rs)
+
+## Driving a seated shaft (Unreleased)
+
+Start a `ShaftSpinSession` with the seated placements from `solve_mixed`.
+The session takes one grounded bore body, one free shaft and the two hard
+mates above. The body-local +X directions define zero spin. Targets are
+radians in `[-π, π]` about the directed bore axis. The shaft follows the
+nearest arc, so a half-turn tie needs an intermediate target.
+
+The drive holds the target and consumes the remaining spin freedom.
+Release restores that freedom at the driven placement. A rejected
+request preserves the accepted report so the caller can retry.
+
+### Rust
+
+Pass the assembly and batch report from the seating example.
+
+```rust
+use assur::{
+    MixedAssembly, ShaftSpinError, ShaftSpinSession, ShaftSpinSpec, SolveOptions, SolveReport,
+};
+
+fn turn_shaft(mut assembly: MixedAssembly, seated: &SolveReport) -> Result<(), ShaftSpinError> {
+    for body in &mut assembly.bodies {
+        body.pose = seated.placements[&body.id];
+    }
+    let spec = ShaftSpinSpec {
+        concentric_mate: 100,
+        shoulder_mate: 101,
+        bore_direction: [1.0, 0.0, 0.0],
+        shaft_direction: [1.0, 0.0, 0.0],
+    };
+    let mut session = ShaftSpinSession::new(&assembly, spec)?;
+    let driven = session.drive_to(std::f64::consts::FRAC_PI_2, SolveOptions::default())?;
+    assert_eq!(driven.freedom.mechanism_dof, 0);
+    let shaft_pose = driven.placements[&20];
+    let released = session.release();
+    assert_eq!(released.placements[&20], shaft_pose);
+    assert_eq!(released.freedom.mechanism_dof, 1);
+    Ok(())
+}
+```
+
+### Python
+
+Continue from the Python seating example.
+
+```python
+from assur import ShaftSpinSession, ShaftSpinSpec
+
+seated = MixedAssembly(
+    bodies=[Body(body.id, report.placements[body.id], body.grounded) for body in assembly.bodies],
+    references=assembly.references,
+    mates=assembly.mates,
+    tolerances=assembly.tolerances,
+)
+spec = ShaftSpinSpec(100, 101, (1, 0, 0), (1, 0, 0))
+session = ShaftSpinSession(seated, spec)
+driven = session.drive_to(pi / 2)
+assert abs(driven.phase - pi / 2) <= seated.tolerances.angular
+assert driven.freedom.mechanism_dof == 0
+released = session.release()
+assert released.placements[20].rotation == driven.placements[20].rotation
+assert released.freedom.mechanism_dof == 1
+```
+
+Python raises `ValidationError` for malformed assembly records and
+`ShaftSpinError` for invalid setup or targets. A valid drive request
+can raise `ShaftSpinRejected` with a typed `reason`. Read the accepted
+state with `session.report()`.
 
 ## License
 

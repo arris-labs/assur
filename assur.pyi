@@ -177,6 +177,83 @@ class SolveReport:
     @property
     def freedom(self) -> FreedomReport | None: ...
 
+class ShaftSpinSpec:
+    """Hard mate IDs and body-local directions that define zero spin."""
+
+    def __init__(
+        self,
+        concentric_mate: int,
+        shoulder_mate: int,
+        bore_direction: Sequence[float],
+        shaft_direction: Sequence[float],
+    ) -> None: ...
+    @property
+    def concentric_mate(self) -> int: ...
+    @property
+    def shoulder_mate(self) -> int: ...
+    @property
+    def bore_direction(self) -> tuple[float, float, float]: ...
+    @property
+    def shaft_direction(self) -> tuple[float, float, float]: ...
+
+class ShaftSpinReport:
+    """Accepted state with phase, target and signed angular error in radians."""
+
+    @property
+    def placements(self) -> dict[int, Pose]: ...
+    @property
+    def mates(self) -> list[MateReport]: ...
+    @property
+    def freedom(self) -> FreedomReport: ...
+    @property
+    def phase(self) -> float: ...
+    @property
+    def target(self) -> float | None: ...
+    @property
+    def angular_error(self) -> float | None: ...
+
+class ShaftSpinSession:
+    """Drive a seated shaft about the bore of its grounded housing."""
+
+    def __init__(self, assembly: MixedAssembly, spec: ShaftSpinSpec) -> None: ...
+    def report(self) -> ShaftSpinReport: ...
+    def drive_to(
+        self, angle: float, *, max_iterations: int | None = None
+    ) -> ShaftSpinReport: ...
+    def release(self) -> ShaftSpinReport: ...
+
+class ShaftSpinError(ValueError):
+    kind: Literal[
+        "missing_mate",
+        "expected_concentric_mate",
+        "expected_shoulder_mate",
+        "unsupported_body_count",
+        "unsupported_mate_count",
+        "invalid_grounding",
+        "invalid_mate_topology",
+        "nonparallel_shoulder",
+        "invalid_registration",
+        "unsatisfied_start",
+        "irregular_start",
+        "invalid_target",
+    ]
+    mate: int | None
+    body: int | None
+    reference: int | None
+    bodies: tuple[int, int] | None
+    bore: int | None
+    plane: int | None
+    count: int | None
+    rank: int | None
+
+class ShaftSpinRejection:
+    BranchAmbiguity: ClassVar[ShaftSpinRejection]
+    IterationLimit: ClassVar[ShaftSpinRejection]
+    Stalled: ClassVar[ShaftSpinRejection]
+
+class ShaftSpinRejected(RuntimeError):
+    reason: ShaftSpinRejection
+
 class PoseError:
     NonFiniteTranslation: ClassVar[PoseError]
     NonFiniteRotation: ClassVar[PoseError]
