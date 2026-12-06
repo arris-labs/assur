@@ -249,6 +249,50 @@ fn rotates_a_body_local_axis_origin_before_translating() {
 }
 
 #[test]
+fn detects_a_lateral_offset_far_from_the_world_origin() {
+    let (mut assembly, _) = concentric_fixture();
+    let remote_pose = Pose {
+        translation: [2.0_f64.powi(53), 0.0, 0.0],
+        ..Pose::IDENTITY
+    };
+    for body in &mut assembly.bodies {
+        body.pose = remote_pose;
+    }
+    assembly.references[0].origin = [1.0, 0.0, 0.0];
+    let placements = Placements::from([(10, remote_pose), (20, remote_pose)]);
+    let report = check(&assembly, &placements).unwrap();
+    assert!(!report.is_satisfied());
+    assert_eq!(report.mates[0].mate, 100);
+    assert_eq!(report.mates[0].linear_deviation, 1.0);
+    assert_eq!(report.mates[0].angular_deviation, 0.0);
+}
+
+#[test]
+fn measures_coincident_world_origins_when_relative_terms_overflow() {
+    let (mut assembly, _) = concentric_fixture();
+    for ((body, axis), x) in assembly
+        .bodies
+        .iter_mut()
+        .zip(&mut assembly.references)
+        .zip([f64::MAX, -f64::MAX])
+    {
+        body.pose = Pose {
+            translation: [x, 0.0, 0.0],
+            ..Pose::IDENTITY
+        };
+        axis.origin = [-x, 0.0, 0.0];
+    }
+    let placements = assembly
+        .bodies
+        .iter()
+        .map(|body| (body.id, body.pose))
+        .collect();
+    let report = check(&assembly, &placements).unwrap();
+    assert!(report.is_satisfied());
+    assert_eq!(report.mates[0].linear_deviation, 0.0);
+}
+
+#[test]
 fn rejects_malformed_records_with_caller_ids() {
     let (mut assembly, _) = concentric_fixture();
     let options = SolveOptions::default();

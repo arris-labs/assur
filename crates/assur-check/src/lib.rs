@@ -117,9 +117,22 @@ pub fn check(assembly: &Assembly, placements: &Placements) -> Result<CheckReport
                 ))
         });
         let (a, b) = (a?, b?);
-        let (origin_a, direction_a) = world_axis(a, placement(placements, a.body)?);
-        let (origin_b, direction_b) = world_axis(b, placement(placements, b.body)?);
-        let separation = std::array::from_fn(|i| origin_b[i] - origin_a[i]);
+        let pose_a = placement(placements, a.body)?;
+        let pose_b = placement(placements, b.body)?;
+        let (offset_a, direction_a) = rotated_axis(a, pose_a);
+        let (offset_b, direction_b) = rotated_axis(b, pose_b);
+        let separation = std::array::from_fn(|i| {
+            let ta = pose_a.translation[i];
+            let tb = pose_b.translation[i];
+            // Cancel common translations before adding the rotated local offsets.
+            let relative = (tb - ta) + (offset_b[i] - offset_a[i]);
+            if relative.is_finite() {
+                relative
+            } else {
+                // Individual world origins can be finite when a relative term overflows.
+                (tb + offset_b[i]) - (ta + offset_a[i])
+            }
+        });
         let linear_deviation = norm(cross(separation, direction_a));
         let angular_deviation = libm::atan2(
             norm(cross(direction_a, direction_b)),
@@ -160,14 +173,13 @@ fn same_placement(candidate: Pose, authored: Pose) -> bool {
             || candidate.rotation == authored.rotation.map(|component| -component))
 }
 
-fn world_axis(axis: &AxisReference, pose: Pose) -> ([f64; 3], [f64; 3]) {
+fn rotated_axis(axis: &AxisReference, pose: Pose) -> ([f64; 3], [f64; 3]) {
     let [w, x, y, z] = pose.rotation;
     let inverse_norm = (w * w + x * x + y * y + z * z).sqrt().recip();
     let rotation = pose.rotation.map(|component| component * inverse_norm);
-    let rotated_origin = rotate(rotation, axis.origin);
-    let origin = std::array::from_fn(|i| rotated_origin[i] + pose.translation[i]);
+    let offset = rotate(rotation, axis.origin);
     let direction = unit(rotate(rotation, unit(axis.direction)));
-    (origin, direction)
+    (offset, direction)
 }
 
 fn rotate([w, x, y, z]: [f64; 4], vector: [f64; 3]) -> [f64; 3] {
