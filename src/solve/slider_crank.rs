@@ -19,6 +19,7 @@ const HARD_RANK: usize = 17;
 const COLUMNS: usize = HARD_RANK + 1;
 
 /// The grounded joints and body-local directions that register zero crank angle.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SliderCrankSpec {
     pub crank_mate: MateId,
@@ -30,6 +31,7 @@ pub struct SliderCrankSpec {
 }
 
 /// The coordinate prescribed by a temporary drive.
+#[cfg_attr(feature = "python", pyo3::pyclass(eq, frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SliderCrankCoordinate {
     CrankAngle,
@@ -37,6 +39,7 @@ pub enum SliderCrankCoordinate {
 }
 
 /// The active target and signed measured-minus-target error, in the coordinate's units.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SliderCrankDrive {
     pub coordinate: SliderCrankCoordinate,
@@ -46,6 +49,7 @@ pub struct SliderCrankDrive {
 }
 
 /// The last accepted linkage pose and its active equality freedom.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SliderCrankReport {
     pub placements: Placements,
@@ -60,6 +64,7 @@ pub struct SliderCrankReport {
 }
 
 /// Why a well-formed drive request did not advance the session.
+#[cfg_attr(feature = "python", pyo3::pyclass(eq, frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SliderCrankRejection {
     /// The slider target's tolerance band reaches dead centre.

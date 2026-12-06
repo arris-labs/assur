@@ -145,7 +145,7 @@ open Cycle 2 integration criterion. [Charter](../../SEED.md#cycle-2--drive-a-clo
   caller's trial budget and commit state only on success. Run
   `cargo test --locked -p assur --lib slider_crank` and
   `cargo test --locked -p assur-check --test slider_crank`.
-- [ ] Step 6 **[2]** — Expose the joint records, session, reports and
+- [x] Step 6 **[2]** — Expose the joint records, session, reports and
   typed errors in `src/python.rs` and `assur.pyi`. Add
   `tests/python/test_slider_crank.py` using the shared JSON fixture.
   Verify the batch and interactive scenarios through the installed
@@ -325,6 +325,21 @@ branch and angle registration away from the folds. Budget, fold, off-interval
 and invalid-target rejections preserve the full report. Same-side retry
 restores progress, and a crank target selects either departure from a fold.
 [Checker replay](../../crates/assur-check/tests/slider_crank.rs)
+
+## Step 6 evidence
+
+The Python session follows the shaft binding's keyword-only
+`max_iterations` option and returns snapshots of each accepted state.
+Assembly validation raises `ValidationError`. Invalid linkage or drive
+inputs raise `SliderCrankError` with a kind and applicable caller IDs.
+A well-formed rejected request raises `SliderCrankRejected` with a
+`SliderCrankRejection` reason.
+
+The installed abi3 wheel on CPython 3.10.18 passed the shared fixture
+replay in metres and millimetres. It covers batch fit and correction,
+caller ID ordering, crank reversal and wrap, two-sided slider approaches,
+release at both folds, typed rejections and retry from an unchanged
+report. The full installed-wheel Python suite passed all 22 tests.
 
 ## Acceptance
 

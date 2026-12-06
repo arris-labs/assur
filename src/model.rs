@@ -269,7 +269,7 @@ pub struct SignedPointPlaneDistanceMate {
 }
 
 /// Join two axis origins with same-sense directions, permitting rotation about the axis.
-#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RevoluteMate {
     pub id: MateId,
@@ -278,7 +278,7 @@ pub struct RevoluteMate {
 }
 
 /// Align two frames, permitting their origins to separate along frame A's +X axis.
-#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SliderMate {
     pub id: MateId,

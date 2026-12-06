@@ -66,6 +66,21 @@ class PlaneReference:
     @property
     def normal(self) -> tuple[float, float, float]: ...
 
+class FrameReference:
+    """Body-local frame with a scalar-first unit quaternion, +X travel and +Z twist."""
+
+    def __init__(
+        self, id: int, body: int, origin: Sequence[float], rotation: Sequence[float]
+    ) -> None: ...
+    @property
+    def id(self) -> int: ...
+    @property
+    def body(self) -> int: ...
+    @property
+    def origin(self) -> tuple[float, float, float]: ...
+    @property
+    def rotation(self) -> tuple[float, float, float, float]: ...
+
 class ConcentricMate:
     def __init__(self, id: int, reference_a: int, reference_b: int) -> None: ...
     @property
@@ -87,6 +102,28 @@ class SignedPointPlaneDistanceMate:
     def point(self) -> int: ...
     @property
     def distance(self) -> float: ...
+
+class RevoluteMate:
+    """Join two axis origins with same-sense directions and allow spin."""
+
+    def __init__(self, id: int, reference_a: int, reference_b: int) -> None: ...
+    @property
+    def id(self) -> int: ...
+    @property
+    def reference_a(self) -> int: ...
+    @property
+    def reference_b(self) -> int: ...
+
+class SliderMate:
+    """Align two frames and allow translation along frame A's +X."""
+
+    def __init__(self, id: int, reference_a: int, reference_b: int) -> None: ...
+    @property
+    def id(self) -> int: ...
+    @property
+    def reference_a(self) -> int: ...
+    @property
+    def reference_b(self) -> int: ...
 
 class Tolerances:
     """Positive finite bounds in assembly length units and radians."""
@@ -118,16 +155,16 @@ class MixedAssembly:
     def __init__(
         self,
         bodies: Sequence[Body],
-        references: Sequence[AxisReference | PlaneReference | PointReference],
-        mates: Sequence[ConcentricMate | SignedPointPlaneDistanceMate],
+        references: Sequence[AxisReference | PlaneReference | PointReference | FrameReference],
+        mates: Sequence[ConcentricMate | SignedPointPlaneDistanceMate | RevoluteMate | SliderMate],
         tolerances: Tolerances,
     ) -> None: ...
     @property
     def bodies(self) -> list[Body]: ...
     @property
-    def references(self) -> list[AxisReference | PlaneReference | PointReference]: ...
+    def references(self) -> list[AxisReference | PlaneReference | PointReference | FrameReference]: ...
     @property
-    def mates(self) -> list[ConcentricMate | SignedPointPlaneDistanceMate]: ...
+    def mates(self) -> list[ConcentricMate | SignedPointPlaneDistanceMate | RevoluteMate | SliderMate]: ...
     @property
     def tolerances(self) -> Tolerances: ...
 
@@ -269,6 +306,103 @@ class ShaftSpinRejection:
 class ShaftSpinRejected(RuntimeError):
     reason: ShaftSpinRejection
 
+class SliderCrankSpec:
+    """Grounded joint IDs and body-local directions that define zero crank angle."""
+
+    def __init__(
+        self,
+        crank_mate: int,
+        slider_mate: int,
+        ground_direction: Sequence[float],
+        crank_direction: Sequence[float],
+    ) -> None: ...
+    @property
+    def crank_mate(self) -> int: ...
+    @property
+    def slider_mate(self) -> int: ...
+    @property
+    def ground_direction(self) -> tuple[float, float, float]: ...
+    @property
+    def crank_direction(self) -> tuple[float, float, float]: ...
+
+class SliderCrankCoordinate:
+    CrankAngle: ClassVar[SliderCrankCoordinate]
+    SliderPosition: ClassVar[SliderCrankCoordinate]
+
+class SliderCrankDrive:
+    """Active target and measured-minus-target error in radians or caller length units."""
+
+    @property
+    def coordinate(self) -> SliderCrankCoordinate: ...
+    @property
+    def mate(self) -> int: ...
+    @property
+    def target(self) -> float: ...
+    @property
+    def error(self) -> float: ...
+
+class SliderCrankReport:
+    """Accepted state with crank phase in radians and slider position in caller units."""
+
+    @property
+    def placements(self) -> dict[int, Pose]: ...
+    @property
+    def mates(self) -> list[MateReport]: ...
+    @property
+    def freedom(self) -> FreedomReport: ...
+    @property
+    def crank_phase(self) -> float: ...
+    @property
+    def slider_position(self) -> float: ...
+    @property
+    def active_drive(self) -> SliderCrankDrive | None: ...
+
+class SliderCrankSession:
+    """Drive an inline planar linkage with a grounded crank and slider."""
+
+    def __init__(self, assembly: MixedAssembly, spec: SliderCrankSpec) -> None: ...
+    def report(self) -> SliderCrankReport: ...
+    def drive_crank_to(
+        self, angle: float, *, max_iterations: int | None = None
+    ) -> SliderCrankReport: ...
+    def drive_slider_to(
+        self, position: float, *, max_iterations: int | None = None
+    ) -> SliderCrankReport: ...
+    def release(self) -> SliderCrankReport: ...
+
+class SliderCrankError(ValueError):
+    kind: Literal[
+        "missing_mate",
+        "expected_revolute_mate",
+        "expected_slider_mate",
+        "unsupported_body_count",
+        "unsupported_mate_count",
+        "invalid_grounding",
+        "invalid_mate_topology",
+        "unsupported_joint_geometry",
+        "invalid_registration",
+        "unsatisfied_start",
+        "irregular_start",
+        "unresolved_start_branch",
+        "invalid_target",
+    ]
+    mate: int | None
+    body: int | None
+    reference: int | None
+    bodies: tuple[int, int] | None
+    references: tuple[int, int] | None
+    count: int | None
+    rank: int | None
+
+class SliderCrankRejection:
+    Singularity: ClassVar[SliderCrankRejection]
+    BranchAmbiguity: ClassVar[SliderCrankRejection]
+    IterationLimit: ClassVar[SliderCrankRejection]
+    Stalled: ClassVar[SliderCrankRejection]
+
+class SliderCrankRejected(RuntimeError):
+    reason: SliderCrankRejection
+
 class PoseError:
     NonFiniteTranslation: ClassVar[PoseError]
     NonFiniteRotation: ClassVar[PoseError]
@@ -289,6 +423,8 @@ class ValidationError(ValueError):
         "nonfinite_plane_origin",
         "nonfinite_plane_normal",
         "zero_plane_normal",
+        "nonfinite_frame_origin",
+        "invalid_frame_rotation",
         "nonfinite_distance",
         "wrong_reference_kind",
         "duplicate_mate",
