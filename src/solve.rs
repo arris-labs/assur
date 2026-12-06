@@ -9,7 +9,6 @@ use crate::{joint, shoulder, spin};
 use std::collections::BTreeMap;
 
 mod freedom;
-#[cfg(test)]
 mod revolute_chain;
 mod shaft_spin;
 mod slider_crank;
@@ -22,6 +21,9 @@ mod slider_crank_probe;
 use freedom::report_freedom;
 pub use freedom::{FloatingComponentFreedom, FreedomReport};
 
+pub use revolute_chain::{
+    RevoluteChainError, RevoluteChainJoint, RevoluteChainReport, evaluate_revolute_chain,
+};
 pub use shaft_spin::{
     ShaftSpinError, ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec,
 };

@@ -140,6 +140,33 @@ The matching Python proposal is
 methods. The joint and coordinate maps use integer mate IDs. A typed
 exception carries the failure kind and applicable IDs.
 
+## Direct evaluation evidence
+
+The Step 2 Rust evaluator uses the proposed signature. Its candidate
+records carry the two registration directions for each joint and return
+placements, the supplied coordinates, measured principal twists, sorted
+hard-mate measurements and equality freedom. Direct evaluation accepts
+finite angles and preserves their supplied values for geometry edits.
+Availability and semantics of limits, drive and stop fields await the
+Step 3 decision.
+
+The evaluator validates the mixed assembly and requires one incoming
+edge per free body, at most one outgoing edge per body, and a single
+directed path from a grounded root. Other grounded bodies are isolated.
+The shared hard-joint measurement and rank use a characteristic length
+from the connected attachment origins and the linear tolerance. Stale
+free poses and isolated bodies contribute no joint rows. Non-finite
+child placements and candidates outside the hard-mate tolerances
+return typed errors with caller IDs.
+
+The independent checker accepts the reduced and full arm previews and
+the width edit at the committed coordinates. It measures the two twists
+from the captured bases and confirms that a 0.1 mm shift of the free
+bodies breaks only hinge 200. The direct evaluator reports hard rank 10
+and two mechanism DoF throughout these samples, with one DoF on the servo
+and two on the horn.
+[Independent replay](../../crates/assur-check/tests/revolute_chain.rs)
+
 ## ArriX adapter seams
 
 At pinned ArriX revision `8b5b73876b773208427b58cf1b67f7233a5e84ef`,

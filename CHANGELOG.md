@@ -41,6 +41,10 @@
   coordinates and the active drive's joint ID, target and signed error.
   Release restores one mechanism degree of freedom at the accepted pose.
   Drive rejections expose a typed reason and preserve the accepted report.
+- Added Rust `evaluate_revolute_chain` to place a grounded serial chain
+  from explicit joint angles and resolved body-local registrations. The
+  report includes measured twists, hard-mate measurements and equality
+  freedom.
 
 ## 0.1.0
 

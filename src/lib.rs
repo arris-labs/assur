@@ -25,11 +25,11 @@ pub use model::{
     ValidationError,
 };
 pub use solve::{
-    FloatingComponentFreedom, FreedomReport, InconclusiveReason, MateReport, ShaftSpinError,
-    ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec, SliderCrankCoordinate,
-    SliderCrankDrive, SliderCrankError, SliderCrankRejection, SliderCrankReport,
-    SliderCrankSession, SliderCrankSpec, SolveOptions, SolveOutcome, SolveReport, solve,
-    solve_mixed,
+    FloatingComponentFreedom, FreedomReport, InconclusiveReason, MateReport, RevoluteChainError,
+    RevoluteChainJoint, RevoluteChainReport, ShaftSpinError, ShaftSpinRejection, ShaftSpinReport,
+    ShaftSpinSession, ShaftSpinSpec, SliderCrankCoordinate, SliderCrankDrive, SliderCrankError,
+    SliderCrankRejection, SliderCrankReport, SliderCrankSession, SliderCrankSpec, SolveOptions,
+    SolveOutcome, SolveReport, evaluate_revolute_chain, solve, solve_mixed,
 };
 
 #[cfg(feature = "python")]

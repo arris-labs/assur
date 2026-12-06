@@ -68,7 +68,7 @@ Cycle closure is a separate review against the charter.
   evaluation/initialization and release data flow, and the proposed
   signatures in ADR 0010. Check
   `cargo test --locked -p assur --lib revolute_chain`.
-- [ ] Step 2 **[2]** — Promote the evaluator through `src/lib.rs`.
+- [x] Step 2 **[2]** — Promote the evaluator through `src/lib.rs`.
   Reuse mixed assembly validation and hard-joint measurement and rank
   where applicable. Validate serial topology, registration, complete
   coordinate coverage and finite, proper output. Exercise disconnected
