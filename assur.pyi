@@ -40,6 +40,32 @@ class AxisReference:
     @property
     def direction(self) -> tuple[float, float, float]: ...
 
+class PointReference:
+    """Point in its owning body's coordinate frame."""
+
+    def __init__(self, id: int, body: int, point: Sequence[float]) -> None: ...
+    @property
+    def id(self) -> int: ...
+    @property
+    def body(self) -> int: ...
+    @property
+    def point(self) -> tuple[float, float, float]: ...
+
+class PlaneReference:
+    """Directed plane in its owning body's coordinate frame."""
+
+    def __init__(
+        self, id: int, body: int, origin: Sequence[float], normal: Sequence[float]
+    ) -> None: ...
+    @property
+    def id(self) -> int: ...
+    @property
+    def body(self) -> int: ...
+    @property
+    def origin(self) -> tuple[float, float, float]: ...
+    @property
+    def normal(self) -> tuple[float, float, float]: ...
+
 class ConcentricMate:
     def __init__(self, id: int, reference_a: int, reference_b: int) -> None: ...
     @property
@@ -48,6 +74,19 @@ class ConcentricMate:
     def reference_a(self) -> int: ...
     @property
     def reference_b(self) -> int: ...
+
+class SignedPointPlaneDistanceMate:
+    """Set a point's signed distance from a plane with a directed normal."""
+
+    def __init__(self, id: int, plane: int, point: int, distance: float) -> None: ...
+    @property
+    def id(self) -> int: ...
+    @property
+    def plane(self) -> int: ...
+    @property
+    def point(self) -> int: ...
+    @property
+    def distance(self) -> float: ...
 
 class Tolerances:
     """Positive finite bounds in assembly length units and radians."""
@@ -72,6 +111,23 @@ class Assembly:
     def references(self) -> list[AxisReference]: ...
     @property
     def mates(self) -> list[ConcentricMate]: ...
+    @property
+    def tolerances(self) -> Tolerances: ...
+
+class MixedAssembly:
+    def __init__(
+        self,
+        bodies: Sequence[Body],
+        references: Sequence[AxisReference | PlaneReference | PointReference],
+        mates: Sequence[ConcentricMate | SignedPointPlaneDistanceMate],
+        tolerances: Tolerances,
+    ) -> None: ...
+    @property
+    def bodies(self) -> list[Body]: ...
+    @property
+    def references(self) -> list[AxisReference | PlaneReference | PointReference]: ...
+    @property
+    def mates(self) -> list[ConcentricMate | SignedPointPlaneDistanceMate]: ...
     @property
     def tolerances(self) -> Tolerances: ...
 
@@ -137,6 +193,12 @@ class ValidationError(ValueError):
         "nonfinite_axis_origin",
         "nonfinite_axis_direction",
         "zero_axis_direction",
+        "nonfinite_point",
+        "nonfinite_plane_origin",
+        "nonfinite_plane_normal",
+        "zero_plane_normal",
+        "nonfinite_distance",
+        "wrong_reference_kind",
         "duplicate_mate",
         "missing_reference",
     ]
@@ -146,3 +208,6 @@ class ValidationError(ValueError):
     pose_error: PoseError | None
 
 def solve(assembly: Assembly, *, max_iterations: int | None = None) -> SolveReport: ...
+def solve_mixed(
+    assembly: MixedAssembly, *, max_iterations: int | None = None
+) -> SolveReport: ...

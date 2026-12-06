@@ -106,7 +106,7 @@ Record the signed-distance, row assembly, scaling and report contracts in
   opposite quaternion signs and signed zeros. Use the existing
   concentric replay cases as regressions. Run
   `tools/check-report-parity.sh` and record both unit-variant digests.
-- [ ] Step 5 **[2]** — Bind the new input types and `solve_mixed` in
+- [x] Step 5 **[2]** — Bind the new input types and `solve_mixed` in
   `src/python.rs` and update `assur.pyi`. Add
   `tests/python/test_shoulder.py` using the shared JSON fixture data.
   Assert signed diagnostics, typed validation with IDs, accepted placement,

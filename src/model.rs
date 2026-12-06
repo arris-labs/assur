@@ -110,6 +110,7 @@ pub struct AxisReference {
 }
 
 /// A point in its owning body's coordinate frame.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointReference {
     pub id: ReferenceId,
@@ -118,6 +119,7 @@ pub struct PointReference {
 }
 
 /// A directed plane in its owning body's coordinate frame.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaneReference {
     pub id: ReferenceId,
@@ -127,6 +129,7 @@ pub struct PlaneReference {
     pub normal: [f64; 3],
 }
 
+#[cfg_attr(feature = "python", derive(pyo3::FromPyObject, pyo3::IntoPyObject))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reference {
     Axis(AxisReference),
@@ -225,6 +228,7 @@ pub struct ConcentricMate {
 }
 
 /// Set a point's signed distance from a plane with a directed normal.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SignedPointPlaneDistanceMate {
     pub id: MateId,
@@ -234,6 +238,7 @@ pub struct SignedPointPlaneDistanceMate {
     pub distance: f64,
 }
 
+#[cfg_attr(feature = "python", derive(pyo3::FromPyObject, pyo3::IntoPyObject))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mate {
     Concentric(ConcentricMate),
@@ -288,6 +293,7 @@ impl Assembly {
 }
 
 /// An assembly with a shared ID namespace across reference kinds and across mate kinds.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MixedAssembly {
     pub bodies: Vec<Body>,

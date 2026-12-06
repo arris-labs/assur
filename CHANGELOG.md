@@ -10,6 +10,13 @@
   candidate placements and measuring concentric mates by caller ID.
 - Exposed the concentric batch solver in Python with typed assembly records,
   solve reports and validation errors.
+- Added body-local point and directed plane references, signed point-to-plane
+  distance mates and `MixedAssembly` in Rust and Python. Use `solve_mixed` to
+  seat a shaft while retaining its spin freedom. The Rust `assur-check` crate
+  independently measures mixed candidates with `check_mixed`.
+- Added Rust `ValidationError` variants for malformed point and plane
+  geometry, non-finite targets and wrong endpoint kinds. Update exhaustive
+  matches to handle these variants.
 
 ## 0.1.0
 
