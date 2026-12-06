@@ -711,6 +711,41 @@ fn accepts_analytic_placements_at_regular_poses_and_folds() {
 }
 
 #[test]
+fn measures_a_revolute_when_rotation_intermediates_overflow() {
+    let fixture = slider_crank_fixture(1.0);
+    let mut assembly = fixture.assembly();
+    assembly.mates.retain(|mate| mate.id() == 200);
+    assembly.bodies.retain(|body| matches!(body.id, 10 | 20));
+    assembly
+        .references
+        .retain(|reference| matches!(reference.id(), 11 | 21));
+    for reference in &mut assembly.references {
+        let Reference::Axis(axis) = reference else {
+            panic!("expected a revolute attachment");
+        };
+        axis.origin = [0.75 * f64::MAX, 0.0, 0.0];
+    }
+    for body in &mut assembly.bodies {
+        body.pose.rotation = [0.0, 0.0, 0.0, 1.0];
+    }
+    let mut placements: assur::Placements = assembly
+        .bodies
+        .iter()
+        .map(|body| (body.id, body.pose))
+        .collect();
+    let checked = check_mixed(&assembly, &placements).unwrap();
+    assert!(checked.is_satisfied(), "{checked:?}");
+    assert_eq!(checked.mates[0].linear_deviation, 0.0);
+    assert_eq!(checked.mates[0].angular_deviation, Some(0.0));
+
+    placements.get_mut(&20).unwrap().translation[2] = 1.0;
+    let checked = check_mixed(&assembly, &placements).unwrap();
+    assert_violations(&checked, &[200]);
+    assert_eq!(checked.mates[0].linear_deviation, 1.0);
+    assert_eq!(checked.mates[0].angular_deviation, Some(0.0));
+}
+
+#[test]
 fn agrees_with_batch_deviations_before_and_after_solving() {
     for units in [1.0, 1000.0] {
         let fixture = slider_crank_fixture(units);

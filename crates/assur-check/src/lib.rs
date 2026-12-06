@@ -306,14 +306,21 @@ fn measure_axis_mate(
 ) -> Result<MateMeasurement, CheckError> {
     let pose_a = placement(placements, a.body)?;
     let pose_b = placement(placements, b.body)?;
-    let (offset_a, direction_a) = rotated_axis(a, pose_a);
-    let (offset_b, direction_b) = rotated_axis(b, pose_b);
-    let separation =
-        relative_separation(pose_a.translation, pose_b.translation, offset_a, offset_b);
-    let linear_deviation = match fit {
-        AxisFit::Concentric => norm(cross(separation, direction_a)),
-        AxisFit::Revolute => norm(separation),
-    };
+    let rotation_a = normalized_rotation(pose_a.rotation);
+    let rotation_b = normalized_rotation(pose_b.rotation);
+    let direction_a = unit(rotate(rotation_a, unit(a.direction)));
+    let direction_b = unit(rotate(rotation_b, unit(b.direction)));
+    let linear_deviation = measure_at_scale(|scale| {
+        let offset_a = rotate(rotation_a, a.origin.map(|value| value * scale));
+        let offset_b = rotate(rotation_b, b.origin.map(|value| value * scale));
+        let translation_a = pose_a.translation.map(|value| value * scale);
+        let translation_b = pose_b.translation.map(|value| value * scale);
+        let separation = relative_separation(translation_a, translation_b, offset_a, offset_b);
+        match fit {
+            AxisFit::Concentric => norm(cross(separation, direction_a)),
+            AxisFit::Revolute => norm(separation),
+        }
+    });
     let angular_deviation = libm::atan2(
         norm(cross(direction_a, direction_b)),
         dot(direction_a, direction_b),
@@ -462,13 +469,6 @@ fn same_placement(candidate: Pose, authored: Pose) -> bool {
     candidate.translation == authored.translation
         && (candidate.rotation == authored.rotation
             || candidate.rotation == authored.rotation.map(|component| -component))
-}
-
-fn rotated_axis(axis: &AxisReference, pose: Pose) -> ([f64; 3], [f64; 3]) {
-    let rotation = normalized_rotation(pose.rotation);
-    let offset = rotate(rotation, axis.origin);
-    let direction = unit(rotate(rotation, unit(axis.direction)));
-    (offset, direction)
 }
 
 fn normalized_rotation(rotation: [f64; 4]) -> [f64; 4] {
