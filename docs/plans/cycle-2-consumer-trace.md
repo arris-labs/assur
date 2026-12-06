@@ -63,7 +63,7 @@ changes to either application's saved records.
   poses, and the edited reference from the same document. Run the
   capture twice and compare the non-timing records. If the sequence
   cannot be captured, record the missing operation and stop here.
-- [ ] Step 2 **[2]** — Add the captured analytic records at
+- [x] Step 2 **[2]** — Add the captured analytic records at
   `tests/fixtures/cycle-2-consumer-trace.json` and a Rust integration
   test at `crates/assur-check/tests/consumer_trace.rs`. Freeze the ID
   map, expected poses and tolerances against the ArriX reference
@@ -217,6 +217,20 @@ suites (1,392 and 1,426 tests), doctests, the Wasm and web builds, Wasm
 tests, both Rust plugin workspace checks and the gate self-test. The
 all-features stage passed on retry after an intermittent generation-zero
 event-order failure and a disk-space failure in the plugin-copy test.
+
+## Kernel-free reference checks
+
+The [analytic trace](../../tests/fixtures/cycle-2-consumer-trace.json)
+keeps the canonical ArriX capture byte for byte, including the reverse
+ID map and consumer placement columns. The
+[Rust checker replay](../../crates/assur-check/tests/consumer_trace.rs)
+uses each local frame's +Z as the directed revolute attachment. It
+measures twist separately from the captured +X and +Y frame directions.
+At the planned `1e-8 m` and `1e-8 rad` tolerances, all eight samples
+pass, including the released and edited placements. An added `0.0001 m`
+world +X translation of both moving bodies leaves spin mate 201
+satisfied and produces a gap at hinge 200. The geometric verdicts come
+from the independent `check_mixed` entry point.
 
 ## Docs to update on completion
 
