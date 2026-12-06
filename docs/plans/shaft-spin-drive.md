@@ -109,13 +109,20 @@ The following contract follows [ADR 0005](../adr/0005-shaft-spin-drive.md).
   The shared fixture uses the shoulder candidates for the seated pose
   and flipped rotation. The checker replay measures spin from the
   transformed marker's azimuth and passes in both units.
-- [ ] Step 5 **[2]** — Extend
+- [x] Step 5 **[2]** — Extend
   `crates/assur-check/examples/report-parity.rs` with accepted,
   rejected, wrap and released states. Encode phase, outcome, angular
   error, placements, hard-mate diagnostics and freedom canonically.
   Run the shuffled and equivalent-pose variants and preserve the
   existing batch replays. Run `tools/check-report-parity.sh` and record
   both unit-variant digests.
+  The batch prefix still matches the recorded shoulder digests. Native
+  and Wasm replay matched with Wasmtime 50.0.1. The combined SHA-256
+  digests are
+  `7e19088551dbc8c3cfefc6994dbde80492e56a80a4d417838bd84ba15c119386`
+  in metres and
+  `a08fed5b94bb573f9c328a354f254aee927e15e5b5ef04b4b29a2082490bb96b`
+  in millimetres.
 - [ ] Step 6 **[2]** — Bind the session and reports in `src/python.rs`,
   update `assur.pyi` and replay the shared fixture in
   `tests/python/test_spin.py`. Assert typed errors, rollback with retry,

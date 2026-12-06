@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 #[allow(dead_code)]
 #[path = "shoulder.rs"]
-mod shoulder;
+pub mod shoulder;
 
 use shoulder::{scale_mixed_assembly_lengths, scale_pose_lengths, shoulder_fixture};
 

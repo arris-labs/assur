@@ -1,16 +1,19 @@
 use std::fmt::Write as _;
 
 use assur::{
-    Assembly, Body, ConcentricMate, InconclusiveReason, MateId, MixedAssembly, Placements,
-    SolveOptions, SolveOutcome, SolveReport, solve, solve_mixed,
+    Assembly, Body, ConcentricMate, FreedomReport, InconclusiveReason, MateId, MateReport,
+    MixedAssembly, Placements, ShaftSpinError, ShaftSpinRejection, ShaftSpinReport,
+    ShaftSpinSession, ShaftSpinSpec, SolveOptions, SolveOutcome, SolveReport, solve, solve_mixed,
 };
 use assur_check::{CheckReport, MixedCheckReport, check, check_mixed};
 
-#[path = "../../../tests/fixtures/shoulder.rs"]
-mod shoulder;
+#[allow(dead_code)]
+#[path = "../../../tests/fixtures/spin.rs"]
+mod spin;
 
 use shoulder::concentric::{concentric_fixture, scale_assembly_lengths};
 use shoulder::{scale_mixed_assembly_lengths, scale_pose_lengths, shoulder_fixture};
+use spin::{SpinStep, shoulder, spin_fixture};
 
 const ZERO_BUDGET: SolveOptions = SolveOptions { max_iterations: 0 };
 const ITERATION_LIMIT: SolveOutcome =
@@ -25,6 +28,7 @@ fn main() {
     };
     replay_concentric(scale);
     replay_shoulder(scale);
+    replay_spin(scale);
 }
 
 fn replay_concentric(scale: f64) {
@@ -221,6 +225,115 @@ fn replay(
     checked
 }
 
+fn replay_spin(scale: f64) {
+    let fixture = spin_fixture(scale);
+    let assembly = fixture.seated_assembly();
+    let mut reversed = assembly.clone();
+    reversed.bodies.reverse();
+    reversed.references.reverse();
+    reversed.mates.reverse();
+    let mut equivalent = reversed.clone();
+    use_equivalent_poses(&mut equivalent.bodies);
+
+    for (name, steps) in [
+        ("spin-quarter-turn", &fixture.quarter_turn),
+        ("spin-wrap", &fixture.wrap),
+    ] {
+        let canonical = spin_sequence(&assembly, fixture.spec, steps);
+        assert_eq!(
+            spin_sequence(&reversed, fixture.spec, steps),
+            canonical,
+            "{name} with reversed records"
+        );
+        assert_eq!(
+            spin_sequence(&equivalent, fixture.spec, steps),
+            canonical,
+            "{name} with reversed records, opposite quaternion signs and signed zeros"
+        );
+        print!("{name}\n{canonical}");
+    }
+}
+
+fn spin_sequence(assembly: &MixedAssembly, spec: ShaftSpinSpec, steps: &[SpinStep]) -> String {
+    let mut session = ShaftSpinSession::new(assembly, spec).unwrap();
+    let mut output = String::from("seated\noutcome initialized\n");
+    let seated = session.report();
+    assert_eq!(seated.target, None);
+    assert_eq!(seated.angular_error, None);
+    assert_eq!(seated.freedom.rank, 5);
+    write_spin_report(&mut output, assembly, seated);
+
+    for step in steps {
+        let previous = session.report().clone();
+        match step {
+            SpinStep::Drive {
+                name,
+                target,
+                max_iterations,
+                rejection,
+                ..
+            } => {
+                writeln!(output, "{name}\ndrive {}", canonical_float(Some(*target))).unwrap();
+                let mut options = SolveOptions::default();
+                if let Some(budget) = max_iterations {
+                    options.max_iterations = *budget;
+                }
+                let outcome = match session.drive_to(*target, options) {
+                    Ok(report) => {
+                        assert!(rejection.is_none(), "{name}");
+                        assert_eq!(report.target, Some(*target), "{name}");
+                        assert!(report.angular_error.unwrap().abs() <= assembly.tolerances.angular);
+                        assert_eq!(report.freedom.rank, 6, "{name}");
+                        "accepted"
+                    }
+                    Err(ShaftSpinError::Rejected(reason)) => {
+                        assert_eq!(Some(reason), rejection.map(Into::into), "{name}");
+                        assert_eq!(session.report(), &previous, "{name}");
+                        match reason {
+                            ShaftSpinRejection::BranchAmbiguity => "branch-ambiguity",
+                            ShaftSpinRejection::IterationLimit => "iteration-limit",
+                            ShaftSpinRejection::Stalled => "stalled",
+                        }
+                    }
+                    Err(error) => panic!("{name}: {error}"),
+                };
+                writeln!(output, "outcome {outcome}").unwrap();
+            }
+            SpinStep::Release { name } => {
+                let report = session.release();
+                assert_eq!(report.placements, previous.placements, "{name}");
+                assert_eq!(report.phase, previous.phase, "{name}");
+                assert_eq!(report.target, None, "{name}");
+                assert_eq!(report.angular_error, None, "{name}");
+                assert_eq!(report.freedom.rank, 5, "{name}");
+                writeln!(output, "{name}\noutcome released").unwrap();
+            }
+        }
+        write_spin_report(&mut output, assembly, session.report());
+    }
+    output
+}
+
+fn write_spin_report(output: &mut String, assembly: &MixedAssembly, report: &ShaftSpinReport) {
+    let checked = check_mixed(assembly, &report.placements).unwrap();
+    assert!(checked.is_satisfied(), "{checked:?}");
+    // Encode the accepted phase, active target and signed angular error.
+    writeln!(
+        output,
+        "spin {} {} {}",
+        canonical_float(Some(report.phase)),
+        canonical_float(report.target),
+        canonical_float(report.angular_error)
+    )
+    .unwrap();
+    write_report_records(
+        output,
+        &report.placements,
+        &report.mates,
+        Some(&report.freedom),
+    );
+}
+
 fn use_equivalent_poses(bodies: &mut [Body]) {
     for body in bodies {
         body.pose.rotation = body.pose.rotation.map(|component| -component);
@@ -241,7 +354,22 @@ fn canonical_report(report: &SolveReport) -> String {
         SolveOutcome::Inconclusive(InconclusiveReason::Stalled) => "stalled",
     };
     writeln!(output, "outcome {outcome}").unwrap();
-    for (body, pose) in &report.placements {
+    write_report_records(
+        &mut output,
+        &report.placements,
+        &report.mates,
+        report.freedom.as_ref(),
+    );
+    output
+}
+
+fn write_report_records(
+    output: &mut String,
+    placements: &Placements,
+    mates: &[MateReport],
+    freedom: Option<&FreedomReport>,
+) {
+    for (body, pose) in placements {
         write!(output, "placement {body} ").unwrap();
         for byte in pose.canonical_bytes().unwrap() {
             write!(output, "{byte:02x}").unwrap();
@@ -250,13 +378,10 @@ fn canonical_report(report: &SolveReport) -> String {
     }
     // Preserve report order so a change in diagnostic order changes the digest.
     assert!(
-        report
-            .mates
-            .windows(2)
-            .all(|pair| pair[0].mate < pair[1].mate),
+        mates.windows(2).all(|pair| pair[0].mate < pair[1].mate),
         "mate reports must be in ascending ID order"
     );
-    for mate in &report.mates {
+    for mate in mates {
         writeln!(
             output,
             "mate {} {} {} {} {} {} {} {}",
@@ -265,22 +390,21 @@ fn canonical_report(report: &SolveReport) -> String {
             mate.reference_b,
             mate.body_a,
             mate.body_b,
-            deviation(mate.linear_deviation),
-            deviation(mate.angular_deviation),
+            canonical_float(mate.linear_deviation),
+            canonical_float(mate.angular_deviation),
             mate.satisfied,
         )
         .unwrap();
     }
-    if let Some(freedom) = &report.freedom {
+    if let Some(freedom) = freedom {
         writeln!(output, "freedom {} {}", freedom.rank, freedom.mechanism_dof).unwrap();
         for (body, dof) in &freedom.body_dof {
             writeln!(output, "body-freedom {body} {dof}").unwrap();
         }
     }
-    output
 }
 
-fn deviation(value: Option<f64>) -> String {
+fn canonical_float(value: Option<f64>) -> String {
     match value {
         Some(value) => {
             let value = if value == 0.0 { 0.0 } else { value };
