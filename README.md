@@ -264,6 +264,85 @@ Python raises `ValidationError` for malformed assembly records and
 can raise `ShaftSpinRejected` with a typed `reason`. Read the accepted
 state with `session.report()`.
 
+## Driving a slider-crank (Unreleased)
+
+A grounded inline slider-crank connects the ground, crank, rod and
+slider with three revolute mates and one slider mate. A revolute mate
+joins two directed axis origins and allows spin about their shared
+axis. A slider mate aligns two attachment frames and allows travel along
+their +X axis. The grounded slider frame sets zero travel, and the two
+body-local directions in `SliderCrankSpec` set zero crank angle.
+
+This Python example starts fully extended with crank radius 1 and rod
+length 2. Drive the crank in radians through dead centre, then release
+it to restore one mechanism degree of freedom.
+
+```python
+from math import pi, sqrt
+
+from assur import (
+    AxisReference, Body, FrameReference, MixedAssembly, Pose, RevoluteMate,
+    SliderCrankRejected, SliderCrankRejection, SliderCrankSession, SliderCrankSpec,
+    SliderMate, Tolerances,
+)
+
+origin = (0, 0, 0)
+identity = (1, 0, 0, 0)
+z_axis = (0, 0, 1)
+x_axis = (1, 0, 0)
+linkage = MixedAssembly(
+    bodies=[
+        Body(10, Pose(origin, identity), grounded=True),
+        Body(20, Pose(origin, identity), grounded=False),
+        Body(30, Pose((1, 0, 0), identity), grounded=False),
+        Body(40, Pose((3, 0, 0), identity), grounded=False),
+    ],
+    references=[
+        AxisReference(11, 10, origin, z_axis),
+        AxisReference(21, 20, origin, z_axis),
+        AxisReference(22, 20, (1, 0, 0), z_axis),
+        AxisReference(31, 30, origin, z_axis),
+        AxisReference(32, 30, (2, 0, 0), z_axis),
+        AxisReference(41, 40, origin, z_axis),
+        FrameReference(12, 10, origin, identity),
+        FrameReference(42, 40, origin, identity),
+    ],
+    mates=[
+        RevoluteMate(200, 11, 21),
+        RevoluteMate(201, 22, 31),
+        RevoluteMate(202, 32, 41),
+        SliderMate(203, 12, 42),
+    ],
+    tolerances=Tolerances(linear=1e-8, angular=1e-8),
+)
+session = SliderCrankSession(linkage, SliderCrankSpec(200, 203, x_axis, x_axis))
+quarter = session.drive_crank_to(pi / 2)
+assert abs(quarter.slider_position - sqrt(3)) <= linkage.tolerances.linear
+folded = session.drive_crank_to(pi)
+assert folded.freedom.mechanism_dof == 0
+released = session.release()
+assert released.freedom.mechanism_dof == 1
+assert released.placements[40].translation == folded.placements[40].translation
+
+# Either crank direction can reach this slider target from dead centre.
+try:
+    session.drive_slider_to(1.05)
+except SliderCrankRejected as rejected:
+    assert rejected.reason == SliderCrankRejection.BranchAmbiguity
+else:
+    raise AssertionError("Expected an ambiguous slider departure")
+
+session.drive_crank_to(-3 * pi / 4)
+driven = session.drive_slider_to(1.05)
+assert abs(driven.slider_position - 1.05) <= linkage.tolerances.linear
+```
+
+In Rust, use `Mate::Revolute`, `Mate::Slider` and `Reference::Frame`
+in a `MixedAssembly`. Both drive methods take `SolveOptions`.
+The session preserves its last accepted report on a rejection, so a
+crank target can select a branch before you retry a slider target in
+assembly length units. [Slider-crank drive contract](docs/adr/0009-slider-crank-drive.md)
+
 ## License
 
 Licensed under either the [MIT License](LICENSE-MIT) or the

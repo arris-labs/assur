@@ -151,7 +151,7 @@ open Cycle 2 integration criterion. [Charter](../../SEED.md#cycle-2--drive-a-clo
   Verify the batch and interactive scenarios through the installed
   wheel, including snapshots, IDs and failed requests. Run
   `ASSUR_CHECK_PYTHON=3.10 tools/check-python.sh -p test_slider_crank.py`.
-- [ ] Step 7 **[2]** — Extend
+- [x] Step 7 **[2]** — Extend
   `crates/assur-check/examples/report-parity.rs` with the shared
   replay. Compare canonical placements, measurements, freedom,
   drive coordinate, target, error and outcome including rejection
@@ -340,6 +340,27 @@ replay in metres and millimetres. It covers batch fit and correction,
 caller ID ordering, crank reversal and wrap, two-sided slider approaches,
 release at both folds, typed rejections and retry from an unchanged
 report. The full installed-wheel Python suite passed all 22 tests.
+
+## Step 7 evidence
+
+The [canonical replay](../../crates/assur-check/examples/report-parity.rs)
+covers crank sweep and reversal, slider approach and departure on both
+sides of each fold, release, rejection and retry, and independent
+checker detection of both corrupted poses. Each sequence produces the
+same report bytes with reversed records and equivalent quaternion signs
+and signed zeros. The digest includes the per-body freedom at dead
+centre, where instantaneous slider travel vanishes while the released
+mechanism still has one degree of freedom.
+
+The focused Rust and checker suites, the shared gate on CPython 3.13.14,
+the installed-wheel suite on CPython 3.10.18 and the isolated Rust 1.85.0
+workspace suite with all features passed. The README examples ran against
+both installed wheels. Native and WASI report SHA-256 digests matched.
+
+| Units | SHA-256 |
+| --- | --- |
+| Metres | `85349fe1774552453650d0016f30694fec6a496358399afbf6adf51c6e120f71` |
+| Millimetres | `c0318a23d0e479080fe625ef86c961563337a24c62259124d64103005c8d5951` |
 
 ## Acceptance
 

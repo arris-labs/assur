@@ -28,6 +28,17 @@
 - Added `FreedomReport.floating_components` in Rust and Python. Each entry
   lists the component's body IDs and reports common rigid and internal DoF.
   Supply `floating_components` in Rust `FreedomReport` struct literals.
+- Added `FrameReference`, `RevoluteMate` and `SliderMate` to Rust and Python
+  for mixed batch solves, with independent measurements in the Rust checker.
+  Update exhaustive Rust matches for `Reference::Frame`,
+  `ReferenceKind::Frame`, `Mate::Revolute`, `Mate::Slider`,
+  `ValidationError::NonFiniteFrameOrigin` and `ValidationError::InvalidFrameRotation`.
+  Python's `MixedAssembly` reference and mate unions include the new records.
+- Added `SliderCrankSession` in Rust and Python to drive a grounded inline
+  linkage by crank angle or slider position. Reports include both measured
+  coordinates and the active drive's joint ID, target and signed error.
+  Release restores one mechanism degree of freedom at the accepted pose.
+  Drive rejections expose a typed reason and preserve the accepted report.
 
 ## 0.1.0
 

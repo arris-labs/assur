@@ -1,9 +1,12 @@
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::fmt::Write as _;
 
 use assur::{
     Assembly, Body, ConcentricMate, FreedomReport, InconclusiveReason, Mate, MateId, MateReport,
-    MixedAssembly, Placements, ShaftSpinError, ShaftSpinRejection, ShaftSpinReport,
-    ShaftSpinSession, ShaftSpinSpec, SolveOptions, SolveOutcome, SolveReport, solve, solve_mixed,
+    MixedAssembly, Placements, Reference, ShaftSpinError, ShaftSpinRejection, ShaftSpinReport,
+    ShaftSpinSession, ShaftSpinSpec, SliderCrankCoordinate, SliderCrankError, SliderCrankRejection,
+    SliderCrankReport, SliderCrankSession, SliderCrankSpec, SolveOptions, SolveOutcome,
+    SolveReport, solve, solve_mixed,
 };
 use assur_check::{CheckReport, MixedCheckReport, check, check_mixed};
 
@@ -17,8 +20,12 @@ mod disconnected;
 #[path = "../../../tests/fixtures/point_coincidence.rs"]
 mod point_coincidence;
 
+#[path = "../../../tests/fixtures/slider_crank.rs"]
+mod slider_crank;
+
 use shoulder::concentric::{self, concentric_fixture, scale_assembly_lengths};
 use shoulder::{scale_mixed_assembly_lengths, scale_pose_lengths, shoulder_fixture};
+use slider_crank::{SliderCrankFixture, slider_crank_fixture};
 use spin::{SpinStep, shoulder, spin_fixture};
 
 const ZERO_BUDGET: SolveOptions = SolveOptions { max_iterations: 0 };
@@ -35,6 +42,7 @@ fn main() {
     replay_concentric(scale);
     replay_shoulder(scale);
     replay_spin(scale);
+    replay_slider_crank(scale);
     replay_attribution(scale);
     replay(
         "disconnected",
@@ -374,6 +382,415 @@ fn write_spin_report(output: &mut String, assembly: &MixedAssembly, report: &Sha
         &report.mates,
         Some(&report.freedom),
     );
+}
+
+fn replay_slider_crank(scale: f64) {
+    let fixture = slider_crank_fixture(scale);
+    let assembly = fixture.assembly();
+    let mut reversed = assembly.clone();
+    reversed.bodies.reverse();
+    reversed.references.reverse();
+    reversed.mates.reverse();
+    let mut equivalent = reversed.clone();
+    use_equivalent_poses(&mut equivalent.bodies);
+    for reference in &mut equivalent.references {
+        if let Reference::Frame(frame) = reference {
+            frame.rotation = frame.rotation.map(|component| -component);
+        }
+    }
+
+    let canonical = slider_crank_sequence(&fixture, &assembly, scale);
+    assert_eq!(
+        slider_crank_sequence(&fixture, &reversed, scale),
+        canonical,
+        "slider-crank with reversed records"
+    );
+    assert_eq!(
+        slider_crank_sequence(&fixture, &equivalent, scale),
+        canonical,
+        "slider-crank with reversed records, opposite quaternion signs and signed zeros"
+    );
+    print!("{canonical}");
+}
+
+fn slider_crank_sequence(
+    fixture: &SliderCrankFixture,
+    assembly: &MixedAssembly,
+    scale: f64,
+) -> String {
+    use SliderCrankCoordinate::{CrankAngle, SliderPosition};
+    use SliderCrankError::{InvalidTarget, Rejected};
+    use SliderCrankRejection::{BranchAmbiguity, IterationLimit, Singularity, Stalled};
+
+    let spec = SliderCrankSpec {
+        crank_mate: fixture.revolutes[0].id,
+        slider_mate: fixture.slider.id,
+        ground_direction: fixture.ground_direction,
+        crank_direction: fixture.crank_direction,
+    };
+    let mut output = String::new();
+    let mut sweep = SliderCrankReplay::new(&mut output, assembly, fixture, spec, "crank sweep");
+    for target in [PI, -PI] {
+        sweep.reject(
+            CrankAngle,
+            target,
+            SolveOptions::default(),
+            Rejected(BranchAmbiguity),
+        );
+    }
+    sweep.crank(FRAC_PI_2);
+    sweep.reject(
+        CrankAngle,
+        3.0 * FRAC_PI_4,
+        ZERO_BUDGET,
+        Rejected(IterationLimit),
+    );
+    sweep.reject(
+        CrankAngle,
+        f64::INFINITY,
+        SolveOptions::default(),
+        InvalidTarget,
+    );
+    for (target, direction) in [
+        (3.0 * FRAC_PI_4, 1.0),
+        (PI, 1.0),
+        (-3.0 * FRAC_PI_4, 1.0),
+        (-PI, -1.0),
+        (3.0 * FRAC_PI_4, -1.0),
+        (FRAC_PI_2, -1.0),
+        (0.0, -1.0),
+        (-FRAC_PI_4, -1.0),
+    ] {
+        let previous = sweep.session.report().crank_phase;
+        sweep.crank(target);
+        assert!(phase_delta(previous, sweep.session.report().crank_phase) * direction > 0.0);
+    }
+    sweep.release();
+
+    for (name, fold, seed, inward) in [
+        ("retracted", 1.0, 3.0 * FRAC_PI_4, 1.0),
+        ("extended", 3.0, FRAC_PI_4, -1.0),
+    ] {
+        for side in [-1.0, 1.0] {
+            let mut approach = SliderCrankReplay::new(
+                &mut output,
+                assembly,
+                fixture,
+                spec,
+                &format!("slider approach {name} {side:+}"),
+            );
+            approach.crank(side * seed);
+            for gap in [0.05, 0.01] {
+                approach.slider((fold + inward * gap) * scale, side);
+            }
+            for (target, reason) in [
+                (fold * scale, Singularity),
+                (
+                    fold * scale + inward * 0.5 * assembly.tolerances.linear,
+                    Singularity,
+                ),
+                ((fold - inward * 0.05) * scale, Stalled),
+            ] {
+                approach.reject(
+                    SliderPosition,
+                    target,
+                    SolveOptions::default(),
+                    Rejected(reason),
+                );
+            }
+            approach.slider((fold + inward * 0.005) * scale, side);
+            approach.release();
+        }
+    }
+
+    for (name, fold, offset, target) in [
+        ("retracted", PI, PI - 0.1, 1.01),
+        ("extended", 0.0, 0.1, 2.99),
+    ] {
+        let departures = [-1.0, 1.0].map(|side| {
+            let mut departure = SliderCrankReplay::new(
+                &mut output,
+                assembly,
+                fixture,
+                spec,
+                &format!("slider departure {name} {side:+}"),
+            );
+            departure.crank(FRAC_PI_4);
+            departure.crank(fold);
+            departure.release();
+            departure.reject(
+                SliderPosition,
+                target * scale,
+                SolveOptions::default(),
+                Rejected(BranchAmbiguity),
+            );
+            departure.crank(side * offset);
+            let departed = departure.session.report().clone();
+            departure.slider(target * scale, side);
+            departed
+        });
+        assert_ne!(departures[0].placements, departures[1].placements);
+        assert!(
+            (departures[0].slider_position - departures[1].slider_position).abs() <= 1e-7 * scale
+        );
+    }
+
+    write_slider_crank_corruptions(&mut output, fixture, assembly, scale);
+    output
+}
+
+struct SliderCrankReplay<'a> {
+    output: &'a mut String,
+    assembly: &'a MixedAssembly,
+    fixture: &'a SliderCrankFixture,
+    session: SliderCrankSession,
+}
+
+impl<'a> SliderCrankReplay<'a> {
+    fn new(
+        output: &'a mut String,
+        assembly: &'a MixedAssembly,
+        fixture: &'a SliderCrankFixture,
+        spec: SliderCrankSpec,
+        name: &str,
+    ) -> Self {
+        let session = SliderCrankSession::new(assembly, spec).unwrap();
+        let mut replay = Self {
+            output,
+            assembly,
+            fixture,
+            session,
+        };
+        assert_eq!(replay.session.report().active_drive, None);
+        writeln!(replay.output, "slider-crank {name}\noutcome initialized").unwrap();
+        replay.write_report();
+        replay
+    }
+
+    fn crank(&mut self, target: f64) {
+        self.drive(SliderCrankCoordinate::CrankAngle, target);
+    }
+
+    fn slider(&mut self, target: f64, side: f64) {
+        self.drive(SliderCrankCoordinate::SliderPosition, target);
+        assert_eq!(self.session.report().crank_phase.signum(), side);
+    }
+
+    fn drive(&mut self, coordinate: SliderCrankCoordinate, target: f64) {
+        let options = SolveOptions::default();
+        let (report, mate) = match coordinate {
+            SliderCrankCoordinate::CrankAngle => {
+                (self.session.drive_crank_to(target, options), 200)
+            }
+            SliderCrankCoordinate::SliderPosition => {
+                (self.session.drive_slider_to(target, options), 203)
+            }
+        };
+        let drive = report.unwrap().active_drive.unwrap();
+        assert_eq!(
+            (drive.coordinate, drive.mate, drive.target),
+            (coordinate, mate, target)
+        );
+        writeln!(self.output, "outcome accepted").unwrap();
+        self.write_report();
+    }
+
+    fn reject(
+        &mut self,
+        coordinate: SliderCrankCoordinate,
+        target: f64,
+        options: SolveOptions,
+        expected: SliderCrankError,
+    ) {
+        let previous = self.session.report().clone();
+        let result = match coordinate {
+            SliderCrankCoordinate::CrankAngle => self.session.drive_crank_to(target, options),
+            SliderCrankCoordinate::SliderPosition => self.session.drive_slider_to(target, options),
+        };
+        let error = result.unwrap_err();
+        assert_eq!(error, expected);
+        assert_eq!(self.session.report(), &previous);
+        writeln!(
+            self.output,
+            "request {coordinate:?} {} {}\noutcome {error:?}",
+            canonical_float(Some(target)),
+            options.max_iterations,
+        )
+        .unwrap();
+        self.write_report();
+    }
+
+    fn release(&mut self) {
+        let previous = self.session.report().clone();
+        let released = self.session.release();
+        assert_eq!(released.placements, previous.placements);
+        assert_eq!(released.mates, previous.mates);
+        assert_eq!(released.crank_phase, previous.crank_phase);
+        assert_eq!(released.slider_position, previous.slider_position);
+        assert_eq!(released.active_drive, None);
+        writeln!(self.output, "outcome released").unwrap();
+        self.write_report();
+    }
+
+    fn write_report(&mut self) {
+        let report = self.session.report();
+        let checked = check_mixed(self.assembly, &report.placements).unwrap();
+        assert!(checked.is_satisfied(), "{checked:?}");
+        for mate in &report.mates {
+            assert!(mate.satisfied);
+            assert!(mate.linear_deviation.unwrap() <= self.assembly.tolerances.linear);
+            assert!(mate.angular_deviation.unwrap() <= self.assembly.tolerances.angular);
+        }
+        write_slider_crank_check(self.output, &checked);
+        write_slider_crank_report(self.output, self.assembly, self.fixture, report);
+    }
+}
+
+fn write_slider_crank_report(
+    output: &mut String,
+    assembly: &MixedAssembly,
+    fixture: &SliderCrankFixture,
+    report: &SliderCrankReport,
+) {
+    let [w, x, y, z] = report.placements[&20].rotation;
+    let phase = libm::atan2(2.0 * (x * y + w * z), w * w + x * x - y * y - z * z);
+    let slider = report.placements[&40].translation[0];
+    let (crank_radius, _) = fixture.lengths();
+    assert!(phase_delta(phase, report.crank_phase).abs() <= 1e-14);
+    assert!((report.slider_position - slider).abs() <= 1e-14 * crank_radius);
+
+    writeln!(
+        output,
+        "slider-crank-state {} {}",
+        canonical_float(Some(report.crank_phase)),
+        canonical_float(Some(report.slider_position)),
+    )
+    .unwrap();
+    let angle = if let Some(drive) = report.active_drive {
+        let (error, tolerance, angle) = match drive.coordinate {
+            SliderCrankCoordinate::CrankAngle => (
+                phase_delta(drive.target, phase),
+                assembly.tolerances.angular,
+                drive.target,
+            ),
+            SliderCrankCoordinate::SliderPosition => {
+                (slider - drive.target, assembly.tolerances.linear, phase)
+            }
+        };
+        assert!(drive.error.abs() <= tolerance);
+        assert!((drive.error - error).abs() <= 1e-6 * tolerance);
+        writeln!(
+            output,
+            "active-drive {:?} {} {} {}",
+            drive.coordinate,
+            drive.mate,
+            canonical_float(Some(drive.target)),
+            canonical_float(Some(drive.error)),
+        )
+        .unwrap();
+        angle
+    } else {
+        writeln!(output, "active-drive -").unwrap();
+        phase
+    };
+    let expected_slider = fixture.analytic_placements(angle)[&40].translation[0];
+    assert!((slider - expected_slider).abs() <= 1e-7 * crank_radius);
+
+    let mobility = usize::from(report.active_drive.is_none());
+    assert_eq!(report.freedom.rank, 18 - mobility);
+    assert_eq!(report.freedom.mechanism_dof, mobility);
+    assert_eq!(report.freedom.body_dof[&10], 0);
+    if mobility == 0 || libm::sin(phase).abs() > assembly.tolerances.angular {
+        assert_eq!(
+            report.freedom.body_dof,
+            [(10, 0), (20, mobility), (30, mobility), (40, mobility)].into()
+        );
+    }
+    assert!(report.freedom.floating_components.is_empty());
+    write_report_records(
+        output,
+        &report.placements,
+        &report.mates,
+        Some(&report.freedom),
+    );
+}
+
+fn phase_delta(from: f64, to: f64) -> f64 {
+    (to - from + PI).rem_euclid(TAU) - PI
+}
+
+fn write_slider_crank_corruptions(
+    output: &mut String,
+    fixture: &SliderCrankFixture,
+    assembly: &MixedAssembly,
+    scale: f64,
+) {
+    let extended = fixture.analytic_placements(0.0);
+    let mut displaced_rod = extended.clone();
+    let gap = 1e-3 * scale;
+    displaced_rod.get_mut(&30).unwrap().translation[1] += gap;
+    let checked = check_mixed(assembly, &displaced_rod).unwrap();
+    assert!(
+        checked
+            .mates
+            .iter()
+            .map(|mate| mate.satisfied)
+            .eq([true, false, false, true])
+    );
+    for mate in &checked.mates[1..3] {
+        assert_eq!(mate.linear_deviation, gap);
+        assert_eq!(mate.angular_deviation, Some(0.0));
+    }
+    writeln!(output, "slider-crank displaced rod").unwrap();
+    write_slider_crank_check(output, &checked);
+
+    let mut rotated_slider = extended;
+    rotated_slider.get_mut(&40).unwrap().rotation = [libm::cos(0.005), 0.0, 0.0, libm::sin(0.005)];
+    let checked = check_mixed(assembly, &rotated_slider).unwrap();
+    assert!(
+        checked
+            .mates
+            .iter()
+            .map(|mate| mate.satisfied)
+            .eq([true, true, true, false])
+    );
+    assert_eq!(checked.mates[3].linear_deviation, 0.0);
+    assert!((checked.mates[3].angular_deviation.unwrap() - 0.01).abs() <= 1e-14);
+    writeln!(output, "slider-crank rotated slider").unwrap();
+    write_slider_crank_check(output, &checked);
+}
+
+fn write_slider_crank_check(output: &mut String, checked: &MixedCheckReport) {
+    assert!(checked.grounded_violations.is_empty());
+    assert!(
+        checked
+            .mates
+            .iter()
+            .map(|mate| (
+                mate.mate,
+                mate.reference_a,
+                mate.reference_b,
+                mate.body_a,
+                mate.body_b,
+            ))
+            .eq([
+                (200, 11, 21, 10, 20),
+                (201, 22, 31, 20, 30),
+                (202, 32, 41, 30, 40),
+                (203, 12, 42, 10, 40),
+            ])
+    );
+    for mate in &checked.mates {
+        writeln!(
+            output,
+            "checked {} {} {} {}",
+            mate.mate,
+            canonical_float(Some(mate.linear_deviation)),
+            canonical_float(mate.angular_deviation),
+            mate.satisfied,
+        )
+        .unwrap();
+    }
 }
 
 fn use_equivalent_poses(bodies: &mut [Body]) {
