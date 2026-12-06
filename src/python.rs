@@ -5,11 +5,12 @@ use pyo3::{
 };
 
 use crate::{
-    Assembly, AxisReference, Body, BodyId, ConcentricMate, FreedomReport, InconclusiveReason, Mate,
-    MateId, MateReport, MixedAssembly, Placements, PlaneReference, PointReference, Pose, PoseError,
-    Reference, ReferenceId, ShaftSpinError as SpinError, ShaftSpinRejection, ShaftSpinReport,
-    ShaftSpinSession, ShaftSpinSpec, SignedPointPlaneDistanceMate, SolveOptions, SolveReport,
-    Tolerances, ValidationError as AssemblyValidationError,
+    Assembly, AxisReference, Body, BodyId, ConcentricMate, FloatingComponentFreedom, FreedomReport,
+    InconclusiveReason, Mate, MateId, MateReport, MixedAssembly, Placements, PlaneReference,
+    PointReference, Pose, PoseError, Reference, ReferenceId, ShaftSpinError as SpinError,
+    ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec,
+    SignedPointPlaneDistanceMate, SolveOptions, SolveReport, Tolerances,
+    ValidationError as AssemblyValidationError,
 };
 
 create_exception!(
@@ -566,6 +567,7 @@ fn assur(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PySolveReport>()?;
     module.add_class::<MateReport>()?;
     module.add_class::<FreedomReport>()?;
+    module.add_class::<FloatingComponentFreedom>()?;
     module.add_class::<PoseError>()?;
     module.add_class::<ShaftSpinSpec>()?;
     module.add_class::<PyShaftSpinSession>()?;
