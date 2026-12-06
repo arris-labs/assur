@@ -24,9 +24,10 @@ for the current design and work.
 ## Current state
 
 Rust and Python expose `coincident_point_translation(fixed, moving)` and
-batch solving for same-sense concentric and signed point-to-plane distance
-mates. `ShaftSpinSession` drives and releases a seated shaft. The
-`assur-check` crate independently measures candidate placements. Freedom
-reports distinguish common rigid motions from internal DoF for each
-floating component. Cycle 1 is closed. The [roadmap](docs/ROADMAP.md)
-records its acceptance evidence and the open Cycle 2 criteria.
+batch solving for concentric, signed point-to-plane distance, revolute and
+slider mates. `ShaftSpinSession` drives a seated shaft, and
+`SliderCrankSession` drives a grounded inline linkage by crank angle or
+slider position. The `assur-check` crate independently measures candidate
+placements. Freedom reports distinguish common rigid motions from internal
+DoF for each floating component. Cycle 1 is closed. Cycle 2 has passed its
+analytic replay and awaits a real consumer trace. [Roadmap](docs/ROADMAP.md)

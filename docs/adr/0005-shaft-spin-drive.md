@@ -43,5 +43,6 @@ as required by the [charter](../../SEED.md#cycle-1--seat-and-rotate-a-shaft).
 From 7π/8 to −7π/8 the nearest lift advances by π/4. The reverse
 retreats by π/4. From zero, either endpoint ±π requires an intermediate
 target to resolve direction. These rules apply to the shaft coordinate.
-The general branch and least-change decision remains open for the
-[Cycle 2 slider-crank](../ROADMAP.md#cycle-2--drive-a-closed-mechanism).
+The grounded slider-crank reuses the angular chart and adds a continuation
+rule for its closed loop and a separate fold guard for slider targets.
+[Slider-crank drive contract](0009-slider-crank-drive.md)

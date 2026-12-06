@@ -18,16 +18,19 @@ overflow. Python exposes both as `ValueError`. [Public Rust API](../src/lib.rs) 
 | `AxisReference` | A caller ID, an owning body ID, and a finite body-local origin and direction. The direction must be nonzero and its magnitude is ignored. |
 | `PlaneReference` | A caller ID, an owning body ID, and a finite body-local origin and normal. The normal must be nonzero and its magnitude is ignored. |
 | `PointReference` | A caller ID, an owning body ID, and finite body-local coordinates. |
+| `FrameReference` | A caller ID, an owning body ID, a finite body-local origin and a scalar-first unit quaternion. Frame +X defines slider travel and +Z fixes twist. |
 | `ConcentricMate` | A caller ID and two axis reference IDs. The axes must lie on the same line and point the same way. |
 | `SignedPointPlaneDistanceMate` | A caller ID, a plane reference ID, a point reference ID and a finite signed target in assembly length units. Positive distance points along the plane normal. |
+| `RevoluteMate` | A caller ID and two axis reference IDs. The origins coincide and the axes align in the same sense, permitting spin about the pin. |
+| `SliderMate` | A caller ID and two frame reference IDs. The frames align in orientation and may separate along frame A's +X axis. |
 | `Tolerances` | Two positive, finite inclusive bounds, one in the assembly's consistent length units and one in radians. |
 
 Body, reference and mate IDs are unsigned 64-bit values and must be
 unique within their respective namespaces. In `MixedAssembly`, axes,
-planes and points use the same reference namespace, and both mate kinds
-use the same mate namespace. Rust wraps the concrete records in
+planes, points and frames use the same reference namespace, and all four
+mate kinds use the same mate namespace. Rust wraps the concrete records in
 `Reference` and `Mate`. Python accepts the concrete records in each list.
-The homogeneous `Assembly` serves concentric batches.
+The homogeneous `Assembly` serves concentric batches. [Joint contract](adr/0008-revolute-and-slider-joints.md)
 
 The solver returns a typed `ValidationError` for malformed records and
 includes the relevant caller IDs where applicable. In Rust, a wrong
@@ -46,9 +49,13 @@ measures the angle between the directed axes. For signed point-to-plane
 mates, endpoint A is the plane and B is the point. The linear deviation is
 the projected distance minus the target in assembly length units. Its
 absolute value is compared to the inclusive linear tolerance, and the
-angular deviation is absent. A deviation is also absent if its evaluation
-fails or the result lies outside floating-point range.
-[Signed distance contract](adr/0004-signed-point-plane-distance.md)
+angular deviation is absent. Revolutes report the Euclidean origin gap and
+the angle between the directed axes. Sliders report the lateral gap from
+frame A's +X line and the full relative orientation angle. Joint gaps use
+assembly length units and angles use radians. A deviation is also absent if
+its evaluation fails or the result lies outside floating-point range.
+[Signed distance contract](adr/0004-signed-point-plane-distance.md) ·
+[Joint contract](adr/0008-revolute-and-slider-joints.md)
 
 The independent Rust checker accepts caller-supplied placements through
 `assur_check::check` or `assur_check::check_mixed`. The mixed measurement
@@ -128,3 +135,41 @@ it on `ShaftSpinRejected.reason`. Rejection preserves placements, phase
 and any active target in the last accepted report.
 [Drive contract](adr/0005-shaft-spin-drive.md) · [Rust API](../src/solve/shaft_spin.rs) ·
 [Python type stub](../assur.pyi)
+
+## Slider-crank session
+
+`SliderCrankSession` starts at the authored placements of a fitted
+`MixedAssembly` with one ground body, three moving bodies, three revolutes
+and a slider. The joint geometry forms an inline planar linkage with a rod
+longer than the crank radius. The start must have hard rank 17 on 18 free-body
+columns. `SliderCrankSpec` names the grounded crank and slider mates and
+supplies body-local directions on the ground and crank to register angular
+zero. The sign of the rod's projection along slider travel identifies the
+assembly branch. [Session contract](adr/0009-slider-crank-drive.md)
+
+`drive_crank_to` takes a principal target in `[-π, π]` radians and follows
+the nearest arc from the accepted phase, using intermediate targets in the
+same chart when needed. A half-turn tie requires an intermediate target
+from the caller. `drive_slider_to` takes a signed position in assembly
+length units. Zero is the grounded frame origin and positive travel is
+its +X, regardless of authored endpoint order. The slider request must stay
+between the same two folds and outside their tolerance margins. From dead
+centre, a crank target selects an outgoing side. [Fold and interval rules](adr/0009-slider-crank-drive.md#slider-interval-and-fold-band)
+
+`SliderCrankReport` contains placements and body freedom keyed by ID,
+sorted hard-joint reports, measured `crank_phase` in radians and
+`slider_position` in assembly length units. Its optional `active_drive`
+names the coordinate and mate ID and carries the target and signed
+measured-minus-target error in that coordinate's units. Crank error uses
+the request's local angle chart. Acceptance requires a hard and target fit
+at rank 18. Release clears the drive and measures freedom at the accepted
+placements. [Rust API](../src/solve/slider_crank.rs)
+
+Rust returns `SliderCrankError` for invalid setup, invalid targets and
+rejected drives. Python raises `ValidationError` for malformed assembly
+records and `SliderCrankError` for other invalid inputs, with relevant
+caller IDs where applicable. A rejected request carries a
+`SliderCrankRejection` reason (`Singularity`, `BranchAmbiguity`,
+`IterationLimit` or `Stalled`). Python exposes it on
+`SliderCrankRejected.reason`. Every rejection preserves the whole accepted
+report, including any active drive. [Python type stub](../assur.pyi)

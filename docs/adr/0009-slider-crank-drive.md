@@ -1,5 +1,8 @@
 # 0009. Slider-crank drive
 
+The maintainer approved local continuation with explicit slider fold and
+departure rejections for Cycle 2. [Approved proposal](../ideas/slider-crank-drive.md#decision)
+
 The [analytic fixture](../../tests/fixtures/slider-crank.json) has a grounded
 crank pivot, three revolutes, a directed slider, a crank radius of 1 m and a
 rod length of 2 m. The crank can pass both dead centres. At either dead centre,
@@ -7,7 +10,10 @@ a slider target toward the interior permits two outgoing crank directions.
 The [row probe](../../src/solve/slider_crank_probe.rs) gives hard rank 17 at
 both folds. An appended crank row gives rank 18 there. A slider row loses
 rank exactly at the fold but can recover numerical rank inside the linear
-tolerance of the fold.
+tolerance of the fold. At `1e-4 rad` from the extended and retracted folds,
+the slider gaps were `7.50e-9 m` and `2.50e-9 m`, respectively, within the
+fixture's `1e-8 m` tolerance. The driven pivots were about `5.00e-5` and
+`1.67e-5`, both above the `1e-10` rank cutoff.
 
 ## Session
 

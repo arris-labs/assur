@@ -64,11 +64,16 @@ exact authored pose and the analytic poses at ±π/2 and π have hard
 rank 17 on 18 free-body columns in both metres and millimetres. A small
 displacement and tilt of the moving bodies at π/2 converges to a
 satisfied pose on the analytic linkage through `solve_mixed`.
-[Rust verification](../../src/solve/slider_crank_probe.rs)
+Central differences at scaled tangent step `1e-5` measured maximum
+entry errors of `2.78e-11` for the revolute and `4.09e-11` for the slider
+at tilted endpoints with nonzero local offsets in both unit systems.
+`assur_check::check_mixed` measures both joints directly from transformed
+geometry. [Row tests](../../src/solve/slider_crank_probe.rs) ·
+[Checker tests](../../crates/assur-check/tests/slider_crank.rs)
 
 Downstream exhaustive Rust matches on `Mate` need `Revolute` and
 `Slider` arms. Matches on `Reference` and `ReferenceKind` need a
 `Frame` arm. Matches on `ValidationError` need `NonFiniteFrameOrigin`
 and `InvalidFrameRotation` arms. The homogeneous `Assembly` still
-accepts axis records and concentric mates. Python will expose the new
-records in its mixed assembly unions.
+accepts axis records and concentric mates. Python exposes the new records
+in its mixed assembly unions. [Python type stub](../../assur.pyi)

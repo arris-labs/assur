@@ -78,11 +78,12 @@ and step outcomes in an ADR before publishing the session types.
 
 *Later*
 
-- ⚠ OPEN: The maintainer can settle the general mechanism branch
-  and least-change policy with the slider-crank dead-centre replay in
-  [Cycle 2](../ROADMAP.md#cycle-2--drive-a-closed-mechanism). The
+- The [slider-crank drive contract](../adr/0009-slider-crank-drive.md)
+  settles continuation and dead-centre behavior for the grounded inline
+  linkage. General interaction remains open pending the
+  [consumer trace](../ROADMAP.md#consumer-integration). The
   [starting-slice idea](start-with-concentric-solve.md#decision-for-the-human)
-  also retains the separate redundancy and conflict decision.
+  retains the separate redundancy and conflict decision.
 
 ## Decision
 

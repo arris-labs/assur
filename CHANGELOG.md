@@ -30,6 +30,8 @@
   Supply `floating_components` in Rust `FreedomReport` struct literals.
 - Added `FrameReference`, `RevoluteMate` and `SliderMate` to Rust and Python
   for mixed batch solves, with independent measurements in the Rust checker.
+  The checker also recovers finite axis-mate measurements when intermediate
+  rotation arithmetic overflows.
   Update exhaustive Rust matches for `Reference::Frame`,
   `ReferenceKind::Frame`, `Mate::Revolute`, `Mate::Slider`,
   `ValidationError::NonFiniteFrameOrigin` and `ValidationError::InvalidFrameRotation`.

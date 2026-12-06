@@ -72,7 +72,65 @@ encodings and ordered diagnostics and component records.
 
 ## Cycle 2 — drive a closed mechanism
 
-Open. Replay the planar slider-crank and check regular mobility, positions
-and behavior at dead centre. Use a consumer-owned adapter to replay a real
-multi-part edit trace when it becomes available. The [charter](../SEED.md#cycle-2--drive-a-closed-mechanism)
-defines the analytic and consumer acceptance.
+The analytic mechanism acceptance passed at
+`b4d3439a717e4315408b74fe21117ffbee577902`. The real consumer trace remains
+open. [Shared acceptance](../SEED.md#cycle-2--drive-a-closed-mechanism)
+
+### Slider-crank verification
+
+The fixture grounds body 10 and joins crank 20, rod 30 and slider 40 with
+revolutes 200–202 and slider mate 203. The hard rank is 17 across 18 free-body
+columns at regular samples and both dead centres. An active crank drive
+gives rank 18 even at a fold. A slider drive gives rank 18 at regular
+samples, and the row probe gives rank 17 at either exact fold.
+[Authored fixture](../tests/fixtures/slider-crank.json) ·
+[Rank probe](../src/solve/slider_crank_probe.rs) ·
+[Joint contract](adr/0008-revolute-and-slider-joints.md)
+
+The crank swept forward and back across π. The measured slider travel
+matched `cos(θ) + √(4 − sin²(θ))` in metres, including `√3 m` at π/2 and
+`1 m` at π. Release preserved the accepted placements and restored one
+mechanism DoF. Slider steps approached both folds from both sides.
+Fold targets and targets whose tolerance bands reach the fold were
+rejected as singular. From an accepted fold, an interior slider target
+was rejected as ambiguous. Each rejection preserved the complete report.
+A smaller step retried successfully on the same side, and crank targets
+selected either departure from a fold. [Continuation contract](adr/0009-slider-crank-drive.md) ·
+[Rust replay](../crates/assur-check/tests/slider_crank.rs)
+
+The independent checker accepted every replayed fit, including a common
+rotated and translated world frame in Rust. It rejected a `1e-3 m` lateral
+rod shift against mates 201 and 202, and a `0.01 rad` slider rotation against
+mate 203. The focused suites passed joint finite differences, validation,
+batch correction and the checker regression for a finite joint measurement
+whose rotation intermediates overflow. The fixture used inclusive linear
+tolerances of `1e-8 m` and `1e-5 mm` and an angular tolerance of `1e-8 rad`
+in both units. [Checker replay and corruptions](../crates/assur-check/tests/slider_crank.rs)
+
+The shared gate and Rust 1.85.0 workspace suite with all features passed.
+The installed wheel ran the README examples and 22 tests each on CPython
+3.10.18 and 3.13.14. Native and WASI runs with Wasmtime 50.0.1 matched the
+canonical reports, including rejections, reordered records, and equivalent
+quaternion signs and signed zeros. [Shared gate](../tools/check.sh) ·
+[Python replay](../tests/python/test_slider_crank.py) ·
+[Native and Wasm replay](../tools/check-report-parity.sh)
+
+```sh
+cargo test --locked -p assur --lib slider_crank
+cargo test --locked -p assur-check --test slider_crank
+ASSUR_CHECK_PYTHON=3.13 tools/check.sh
+ASSUR_CHECK_PYTHON=3.10 tools/check-python.sh
+cargo +1.85.0 test --locked --workspace --all-features
+```
+
+| Units | Native and Wasm SHA-256 |
+| --- | --- |
+| Metres | `85349fe1774552453650d0016f30694fec6a496358399afbf6adf51c6e120f71` |
+| Millimetres | `c0318a23d0e479080fe625ef86c961563337a24c62259124d64103005c8d5951` |
+
+### Consumer integration
+
+Open. Replay a real multi-part drag, drive to a travel limit, release,
+reference edit and subsequent solve through a consumer-owned adapter.
+Record caller IDs, residuals, limits, branch continuity and solve cost.
+[Charter](../SEED.md#cycle-2--drive-a-closed-mechanism)

@@ -90,8 +90,11 @@ isolate a sign or frame error.
   and conflicting shoulder mate attribution.
 - ⚠ OPEN: General conflict and redundancy policy. The maintainer can
   settle it with a fixture involving different mate measurements.
-- ⚠ OPEN: Drag and drive branch policy. The maintainer can settle the
-  contract against the shaft angle wrap and slider-crank dead centre cases.
+- The [slider-crank drive contract](../adr/0009-slider-crank-drive.md)
+  settles dead-centre behavior for the grounded inline linkage.
+- ⚠ OPEN: General drag and drive branch policy. The maintainer can settle
+  it when a [consumer trace](../ROADMAP.md#consumer-integration) exercises drag,
+  travel limits or branch hints.
 
 ## Decision
 
