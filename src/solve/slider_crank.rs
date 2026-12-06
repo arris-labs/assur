@@ -1,8 +1,9 @@
 use super::{
-    AngleDrive, Drive, DriveEvaluation, Endpoints, FreedomReport, MateReport, ResolvedMate,
-    SolveOptions, Solver, initial_placements,
+    AngleDrive, Drive, DriveEvaluation, Endpoints, Evaluations, FreedomReport, MateReport,
+    ResolvedMate, SolveOptions, Solver, initial_placements,
 };
-use crate::geometry::{add, cross, dot, norm, rotate, scaled_difference, unit};
+use crate::concentric::{eliminate_jacobian, jacobian_scale};
+use crate::geometry::{TANGENT_DIMENSION, add, cross, dot, norm, rotate, scaled_difference, unit};
 use crate::spin::{AngleChart, Geometry, registered_direction};
 use crate::{
     AxisReference, BodyId, FrameReference, InconclusiveReason, MateId, MixedAssembly, Placements,
@@ -15,6 +16,7 @@ use std::fmt;
 const CRANK_CHECKPOINT_SPAN: f64 = FRAC_PI_4;
 const PLANAR_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
 const HARD_RANK: usize = 17;
+const COLUMNS: usize = HARD_RANK + 1;
 
 /// The grounded joints and body-local directions that register zero crank angle.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,6 +62,9 @@ pub struct SliderCrankReport {
 /// Why a well-formed drive request did not advance the session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SliderCrankRejection {
+    /// The slider target's tolerance band reaches dead centre.
+    Singularity,
+    /// The crank has two possible departures from a fold, or a crank target is a half turn away.
     BranchAmbiguity,
     IterationLimit,
     Stalled,
@@ -170,12 +175,13 @@ impl fmt::Display for SliderCrankError {
                     "starting pose has no measurable branch at mate {mate}"
                 )
             }
-            Self::InvalidTarget => {
-                formatter.write_str("crank target must be finite and in [-π, π]")
+            Self::InvalidTarget => formatter
+                .write_str("drive target must be finite and crank targets must be in [-π, π]"),
+            Self::Rejected(SliderCrankRejection::Singularity) => {
+                formatter.write_str("slider target reaches a dead centre within tolerance")
             }
-            Self::Rejected(SliderCrankRejection::BranchAmbiguity) => {
-                formatter.write_str("crank target is an ambiguous half turn from the accepted pose")
-            }
+            Self::Rejected(SliderCrankRejection::BranchAmbiguity) => formatter
+                .write_str("drive target has two possible directions from the accepted pose"),
             Self::Rejected(SliderCrankRejection::IterationLimit) => {
                 formatter.write_str("slider-crank drive exhausted its trial budget")
             }
@@ -209,10 +215,12 @@ impl From<InconclusiveReason> for SliderCrankError {
 pub struct SliderCrankSession {
     solver: Solver,
     crank_mate: MateId,
+    slider_mate: MateId,
     crank: BodyId,
     crank_geometry: Geometry,
     slider: [FrameReference; 2],
     rod: RodBranch,
+    folds: SliderFolds,
     report: SliderCrankReport,
 }
 
@@ -246,7 +254,8 @@ impl SliderCrankSession {
             return Err(UnsatisfiedStart { mate: report.mate });
         }
         let freedom = solver.freedom(&placements, &evaluations);
-        let rod = linkage.rod_branch(&placements, solver.length)?;
+        let (rod, folds) =
+            linkage.branch_geometry(&placements, solver.length, solver.tolerances)?;
         if freedom.rank != HARD_RANK {
             return Err(IrregularStart { rank: freedom.rank });
         }
@@ -284,10 +293,12 @@ impl SliderCrankSession {
         Ok(Self {
             solver,
             crank_mate: spec.crank_mate,
+            slider_mate: spec.slider_mate,
             crank: crank.body,
             crank_geometry,
             slider: linkage.slider,
             rod,
+            folds,
             report: SliderCrankReport {
                 placements,
                 mates,
@@ -378,6 +389,71 @@ impl SliderCrankSession {
         Err(stalled)
     }
 
+    /// Drive the slider to a signed position in caller length units, staying
+    /// in the regular interval containing the last accepted pose.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a non-finite target, a target within tolerance of a
+    /// fold, an ambiguous departure from dead centre or a numerical rejection.
+    /// Every error preserves the accepted report.
+    pub fn drive_slider_to(
+        &mut self,
+        position: f64,
+        options: SolveOptions,
+    ) -> Result<&SliderCrankReport, SliderCrankError> {
+        use SliderCrankError::{InvalidTarget, Rejected};
+        use SliderCrankRejection::Stalled;
+
+        if !position.is_finite() {
+            return Err(InvalidTarget);
+        }
+        let stalled = Rejected(Stalled);
+        let side = self.folds.interval(
+            &self.report.placements,
+            self.report.slider_position / self.solver.length,
+            position / self.solver.length,
+        )?;
+        let drive = SliderTrial {
+            folds: &self.folds,
+            rod: &self.rod,
+            crank: &self.crank_geometry,
+            side,
+            slider: self.slider,
+            target: position,
+            length: self.solver.length,
+        };
+        let placements = self.report.placements.clone();
+        let evaluations = self
+            .solver
+            .evaluate_trial(&placements, Some(&drive))
+            .ok_or(stalled)?;
+        let result = self
+            .solver
+            .iterate(placements, evaluations, Some(&drive), options);
+        let freedom = result.outcome?;
+        let slide = result.evaluations.drive.ok_or(stalled)?;
+        let crank_phase = self
+            .crank_geometry
+            .evaluate(result.placements[&self.crank])
+            .ok_or(stalled)?
+            .phase;
+        self.report = SliderCrankReport {
+            placements: result.placements,
+            mates: self.solver.mate_reports(&result.evaluations.hard),
+            freedom,
+            crank_phase,
+            slider_position: slide.value,
+            active_drive: Some(SliderCrankDrive {
+                coordinate: SliderCrankCoordinate::SliderPosition,
+                mate: self.slider_mate,
+                target: position,
+                error: slide.error,
+            }),
+        };
+        Ok(&self.report)
+    }
+
     /// Remove the drive and measure hard-joint freedom at the accepted pose.
     pub fn release(&mut self) -> &SliderCrankReport {
         let evaluations = self.solver.evaluate_hard(&self.report.placements);
@@ -414,9 +490,193 @@ struct RodBranch {
 
 impl RodBranch {
     fn contains(&self, placements: &Placements) -> bool {
-        let rod = &placements[&self.body];
-        self.sign * dot(rotate(unit(rod.rotation), self.direction), self.travel) > 0.0
+        self.projection(placements) > 0.0
     }
+
+    fn projection(&self, placements: &Placements) -> f64 {
+        self.sign
+            * dot(
+                rotate(unit(placements[&self.body].rotation), self.direction),
+                self.travel,
+            )
+    }
+}
+
+#[derive(Debug)]
+struct SliderFolds {
+    crank: BodyId,
+    arm: [f64; 3],
+    travel: [f64; 3],
+    transverse: [f64; 3],
+    min: f64,
+    max: f64,
+    position_margin: f64,
+    phase_margin: f64,
+    start_margin: f64,
+    target_margin: f64,
+}
+
+impl SliderFolds {
+    fn projection(&self, placements: &Placements) -> [f64; 2] {
+        let arm = rotate(unit(placements[&self.crank].rotation), self.arm);
+        [dot(arm, self.travel), dot(arm, self.transverse)]
+    }
+
+    fn interval(
+        &self,
+        placements: &Placements,
+        position: f64,
+        target: f64,
+    ) -> Result<f64, SliderCrankError> {
+        use SliderCrankError::Rejected;
+        use SliderCrankRejection::{BranchAmbiguity, Singularity, Stalled};
+
+        let interior = (self.min + self.target_margin)..(self.max - self.target_margin);
+        if interior.is_empty() || self.phase_margin >= 0.25 {
+            return Err(Rejected(Stalled));
+        }
+        let overlaps_fold =
+            |fold| ((fold - self.target_margin)..=(fold + self.target_margin)).contains(&target);
+        if overlaps_fold(self.min) || overlaps_fold(self.max) {
+            return Err(Rejected(Singularity));
+        }
+        if !interior.contains(&target) {
+            return Err(Rejected(Stalled));
+        }
+        let [axial, lateral] = self.projection(placements);
+        if lateral.abs() <= self.phase_margin {
+            let fold = if axial < 0.0 { self.min } else { self.max };
+            if (position - fold).abs() <= self.position_margin + self.start_margin {
+                return Err(Rejected(BranchAmbiguity));
+            }
+            return Err(Rejected(Stalled));
+        }
+        Ok(lateral.signum())
+    }
+}
+
+struct SliderTrial<'a> {
+    folds: &'a SliderFolds,
+    rod: &'a RodBranch,
+    crank: &'a Geometry,
+    side: f64,
+    slider: [FrameReference; 2],
+    target: f64,
+    length: f64,
+}
+
+impl Drive for SliderTrial<'_> {
+    fn evaluate(&self, placements: &Placements, tolerances: Tolerances) -> Option<DriveEvaluation> {
+        let [ground, moving] = self.slider.map(|frame| (frame, placements[&frame.body]));
+        let (value, jacobian) = joint::slider_coordinate(ground, moving, self.length)?;
+        let error = value - self.target;
+        let residual = error / self.length;
+        residual.is_finite().then_some(DriveEvaluation {
+            body: moving.0.body,
+            value,
+            error,
+            residual,
+            satisfied: error.abs() <= tolerances.linear,
+            jacobian,
+        })
+    }
+
+    fn contains_step(
+        &self,
+        from: &Placements,
+        to: &Placements,
+        free_bodies: &[BodyId],
+        step: &[f64],
+    ) -> bool {
+        let crank = angular_step(free_bodies, step, self.folds.crank);
+        let from_crank = self.side * self.folds.projection(from)[1];
+        let to_crank = self.side * self.folds.projection(to)[1];
+        // Along the retraction's rotation arc a unit projection has
+        // second derivative no larger than the squared arc angle.
+        // The rotation angle is bounded by the tangent increment norm.
+        from_crank.min(to_crank) - crank * crank / 8.0 > self.folds.phase_margin
+            && self.rod.projection(from).min(self.rod.projection(to))
+                - angular_step(free_bodies, step, self.rod.body).powi(2) / 8.0
+                > PLANAR_ROUNDOFF
+    }
+
+    fn certifies(
+        &self,
+        solver: &Solver,
+        placements: &Placements,
+        evaluations: &Evaluations,
+    ) -> bool {
+        if self.rod.projection(placements) <= PLANAR_ROUNDOFF {
+            return false;
+        }
+        let Some(crank) = self.crank.evaluate(placements[&self.folds.crank]) else {
+            return false;
+        };
+        let mut jacobian = solver.jacobian(evaluations);
+        let Some(slider_row) = jacobian.pop() else {
+            return false;
+        };
+        let Some(null) = hard_null_direction(jacobian) else {
+            return false;
+        };
+        let Ok(crank_index) = solver.free_bodies.binary_search(&self.folds.crank) else {
+            return false;
+        };
+        let crank_offset = crank_index * TANGENT_DIMENSION;
+        let crank_rate: f64 = crank
+            .jacobian
+            .iter()
+            .zip(&null[crank_offset..crank_offset + TANGENT_DIMENSION])
+            .map(|(entry, velocity)| entry * velocity)
+            .sum();
+        let slide_rate: f64 = slider_row
+            .iter()
+            .zip(null)
+            .map(|(entry, velocity)| entry * velocity)
+            .sum();
+        let slope = slide_rate / crank_rate;
+        slope.is_finite() && self.side * slope < 0.0
+    }
+}
+
+fn angular_step(free_bodies: &[BodyId], step: &[f64], body: BodyId) -> f64 {
+    let Ok(index) = free_bodies.binary_search(&body) else {
+        return f64::INFINITY;
+    };
+    let start = index * TANGENT_DIMENSION + 3;
+    norm([step[start], step[start + 1], step[start + 2]])
+}
+
+fn hard_null_direction(mut matrix: Vec<Vec<f64>>) -> Option<[f64; COLUMNS]> {
+    let scale = jacobian_scale(&matrix);
+    for value in matrix.iter_mut().flatten() {
+        *value /= scale;
+    }
+    let mut columns: [usize; COLUMNS] = std::array::from_fn(|column| column);
+    let rank = eliminate_jacobian(&mut matrix, |diagonal, column, _| {
+        if let Some(column) = column {
+            columns.swap(diagonal, column);
+        }
+    });
+    if rank != HARD_RANK {
+        return None;
+    }
+    let mut permuted = [0.0; COLUMNS];
+    permuted[HARD_RANK] = 1.0;
+    for i in (0..rank).rev() {
+        let row = &matrix[i];
+        let contribution: f64 = row[i + 1..]
+            .iter()
+            .zip(&permuted[i + 1..])
+            .map(|(entry, velocity)| entry * velocity)
+            .sum();
+        permuted[i] = -contribution / row[i];
+    }
+    let mut null = [0.0; COLUMNS];
+    for (column, velocity) in columns.into_iter().zip(unit(permuted)) {
+        null[column] = velocity;
+    }
+    Some(null)
 }
 
 struct Linkage {
@@ -519,11 +779,12 @@ impl Linkage {
         })
     }
 
-    fn rod_branch(
+    fn branch_geometry(
         &self,
         placements: &Placements,
         length: f64,
-    ) -> Result<RodBranch, SliderCrankError> {
+        tolerances: Tolerances,
+    ) -> Result<(RodBranch, SliderFolds), SliderCrankError> {
         let [ground_pivot, crank_pivot] = self.pivot;
         let [crank_end, rod_start] = self.crank_pin;
         let [rod_end, slider_pin] = self.rod_pin;
@@ -568,7 +829,11 @@ impl Linkage {
         }
 
         let ground = placements[&ground_pivot.body];
-        let travel = rotate(unit(ground.rotation), travel);
+        let ground_world = unit(ground.rotation);
+        let inline_offset = add(frame_offset, pin_offset);
+        let zero = -dot(inline_offset, travel);
+        let travel = unit(rotate(ground_world, travel));
+        let transverse = unit(cross(rotate(ground_world, pivot_axis), travel));
         let direction = unit(rod_arm);
         let rod = placements[&rod_start.body];
         let projection = dot(rotate(unit(rod.rotation), direction), travel);
@@ -577,12 +842,43 @@ impl Linkage {
                 mate: self.rod_pin_mate,
             });
         }
-        Ok(RodBranch {
+        let rod = RodBranch {
             body: rod_start.body,
             direction,
             travel,
             sign: projection.signum(),
-        })
+        };
+        let centre = zero + rod.sign * rod_length;
+        let linear = tolerances.linear / length;
+        let angular = tolerances.angular;
+        let reach =
+            crank_length + rod_length + 3.0 * linear + norm(frame_offset) + norm(pin_offset);
+        let phase_margin = 4.0 * (angular + PLANAR_ROUNDOFF);
+        let roundoff = 8.0 * PLANAR_ROUNDOFF * (1.0 + reach);
+        // Three pin gaps, lateral slider error, tilt of the crank arm,
+        // slider pin offset and the endpoint order of the hard slider row.
+        let closure = 4.0 * linear + angular * (crank_length + norm(pin_offset) + reach) + roundoff;
+        let axial_min = ((rod_length - crank_length) * (rod_length + crank_length)).sqrt();
+        // Bound the change in the rod's squared transverse projection and
+        // divide by a lower bound for the sum of the two axial magnitudes.
+        let position_margin = closure + closure * (2.0 * crank_length + closure) / axial_min;
+        let folds = SliderFolds {
+            crank: crank_pivot.body,
+            arm: unit(crank_arm),
+            travel,
+            transverse,
+            min: centre - crank_length,
+            max: centre + crank_length,
+            position_margin,
+            phase_margin,
+            // Widen for the normalization of the crank arm's planar projection.
+            start_margin: 2.0
+                * (crank_length + crank_length * crank_length / rod_length)
+                * phase_margin
+                * phase_margin,
+            target_margin: position_margin + linear,
+        };
+        Ok((rod, folds))
     }
 }
 

@@ -136,7 +136,7 @@ open Cycle 2 integration criterion. [Charter](../../SEED.md#cycle-2--drive-a-clo
   half-turn rejection and zero-budget retry. Compare every accepted
   pose with the independent checker and the analytic linkage. Run
   `cargo test --locked --workspace`.
-- [ ] Step 5 **[3]** — Complete the slider drive and record the
+- [x] Step 5 **[3]** — Complete the slider drive and record the
   continuation decision in `docs/adr/0009-slider-crank-drive.md` and the
   ADR index. Refine the Step 1 guard against the solved two-sided replay.
   Test targets whose tolerance bands reach the fold, rejection when
@@ -309,6 +309,23 @@ joints exercise the sorted crank columns and authored slider zero.
 [Session](../../src/solve/slider_crank.rs) ·
 [Checker replay](../../crates/assur-check/tests/slider_crank.rs)
 
+## Step 5 evidence
+
+The maintainer approved the Step 5 guard and margin on 2026-12-06.
+The [continuation decision](../adr/0009-slider-crank-drive.md) derives the
+interval sign from the crank and rod geometry and bounds the crank and rod
+projections throughout each damped retraction. The fitted candidate must
+also agree with the signed slider authority from the scaled hard null
+direction. The fixture's fold target margin is about `1.824e-7 m`.
+The solved replay rejects targets `1.8e-7 m` and accepts targets `2.0e-7 m`
+inside either fold. It also rejects the measured position of a solved crank
+pose `1e-4 rad` from a fold. The checks cover both outgoing directions, both
+unit systems, a common rigid world-frame change, an opposite rod assembly
+branch and angle registration away from the folds. Budget, fold, off-interval
+and invalid-target rejections preserve the full report. Same-side retry
+restores progress, and a crank target selects either departure from a fold.
+[Checker replay](../../crates/assur-check/tests/slider_crank.rs)
+
 ## Acceptance
 
 The shared fixture uses metres and radians. In the millimetre replay,
@@ -393,10 +410,6 @@ cargo +1.85.0 test --locked --workspace --all-features
 
 ## Open questions
 
-- ⚠ OPEN: The maintainer settles the Step 1 interval guard and its
-  margin against the solved replay in Step 5. Document which conditions
-  demonstrate singularity or ambiguity and which remain numerical
-  rejections.
 - ⚠ OPEN: The maintainer revisits general drag, travel limits and
   branch hints when a real consumer trace needs them. These remain
   in the [idea](../ideas/slider-crank-drive.md#decision-for-the-human).

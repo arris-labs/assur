@@ -340,13 +340,20 @@ impl Solver {
         &self,
         placements: &Placements,
         evaluations: &Evaluations,
+        drive: Option<&dyn Drive>,
     ) -> Option<FreedomReport> {
         if !evaluations.is_satisfied(self.tolerances) {
             return None;
         }
         let freedom = self.freedom(placements, evaluations);
-        (evaluations.drive.is_none() || freedom.rank == self.free_bodies.len() * TANGENT_DIMENSION)
-            .then_some(freedom)
+        if drive.is_none_or(|drive| {
+            freedom.rank == self.free_bodies.len() * TANGENT_DIMENSION
+                && drive.certifies(self, placements, evaluations)
+        }) {
+            Some(freedom)
+        } else {
+            None
+        }
     }
 
     fn iterate(
@@ -356,7 +363,7 @@ impl Solver {
         drive: Option<&dyn Drive>,
         options: SolveOptions,
     ) -> Iteration {
-        if let Some(freedom) = self.accepted_freedom(&placements, &evaluations) {
+        if let Some(freedom) = self.accepted_freedom(&placements, &evaluations, drive) {
             return Iteration {
                 placements,
                 evaluations,
@@ -381,14 +388,20 @@ impl Solver {
             trials += 1;
             let trial = damped_step(&jacobian, &residual, damping)
                 .and_then(|step| {
-                    trial_placements(&placements, &self.free_bodies, &step, self.length)
+                    let trial =
+                        trial_placements(&placements, &self.free_bodies, &step, self.length)?;
+                    drive
+                        .is_none_or(|drive| {
+                            drive.contains_step(&placements, &trial, &self.free_bodies, &step)
+                        })
+                        .then_some(trial)
                 })
                 .and_then(|trial| {
                     let evaluations = self.evaluate_trial(&trial, drive)?;
                     Some((trial, evaluations))
                 });
             if let Some((trial, trial_evaluations)) = trial {
-                if let Some(freedom) = self.accepted_freedom(&trial, &trial_evaluations) {
+                if let Some(freedom) = self.accepted_freedom(&trial, &trial_evaluations, drive) {
                     return Iteration {
                         placements: trial,
                         evaluations: trial_evaluations,
@@ -448,6 +461,25 @@ impl Solver {
 
 trait Drive {
     fn evaluate(&self, placements: &Placements, tolerances: Tolerances) -> Option<DriveEvaluation>;
+
+    fn contains_step(
+        &self,
+        _from: &Placements,
+        _to: &Placements,
+        _free_bodies: &[BodyId],
+        _step: &[f64],
+    ) -> bool {
+        true
+    }
+
+    fn certifies(
+        &self,
+        _solver: &Solver,
+        _placements: &Placements,
+        _evaluations: &Evaluations,
+    ) -> bool {
+        true
+    }
 }
 
 struct AngleDrive<'a> {

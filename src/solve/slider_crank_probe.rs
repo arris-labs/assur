@@ -5,7 +5,7 @@ use crate::geometry::{TANGENT_DIMENSION, Tangent, apply_increment, norm, subtrac
 use crate::{
     AxisReference, BodyId, FrameReference, InconclusiveReason, Mate, MixedAssembly, Placements,
     Pose, PoseError, Reference, ReferenceKind, SliderMate, SolveOptions, SolveOutcome,
-    ValidationError, joint, shoulder, solve_mixed, spin,
+    ValidationError, joint, solve_mixed, spin,
 };
 use std::array::from_fn;
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -320,6 +320,24 @@ fn slider_crank_joint_jacobians_at_both_tilted_endpoints() {
         check_endpoint_differences("slider", units_per_metre, poses, length, |[a, b]| {
             joint::slider((&frame_a, a), (&frame_b, b), length).unwrap()
         });
+        let [ground, moving] = poses;
+        let coordinate =
+            |pose| joint::slider_coordinate((frame_a, ground), (frame_b, pose), length).unwrap();
+        let (_, row) = coordinate(moving);
+        let step = 1e-5;
+        for (column, entry) in row.into_iter().enumerate() {
+            let scaled_position = |change| {
+                let mut increment = [0.0; TANGENT_DIMENSION];
+                increment[column] = change;
+                let pose = apply_increment(moving, increment, length).unwrap();
+                coordinate(pose).0 / length
+            };
+            let numerical = (scaled_position(step) - scaled_position(-step)) / (2.0 * step);
+            assert!(
+                (entry - numerical).abs() <= 1e-9,
+                "slider drive column {column}"
+            );
+        }
     }
 }
 
@@ -482,17 +500,14 @@ impl<'a> Probe<'a> {
         let slider_mate = &fixture.slider;
         let pose_a = placements[&slider_mate.a.body];
         let pose_b = placements[&slider_mate.b.body];
-        let direction = joint::frame_axes(Pose::IDENTITY, slider_mate.a.rotation)[0];
-        let slider = shoulder::evaluate(
-            (pose_a, slider_mate.a.origin, direction),
-            (pose_b, slider_mate.b.origin),
-            0.0,
+        let (position, slider) = joint::slider_coordinate(
+            (slider_mate.a, pose_a),
+            (slider_mate.b, pose_b),
             self.length,
         )
         .unwrap();
         let mut slider_row = vec![0.0; COLUMNS];
-        self.add_endpoint(&mut slider_row, slider_mate.a.body, &slider.jacobian_a);
-        self.add_endpoint(&mut slider_row, slider_mate.b.body, &slider.jacobian_b);
+        self.add_endpoint(&mut slider_row, slider_mate.b.body, &slider);
 
         let hard_probe = eliminate(&hard);
         assert_eq!(hard_probe.rank, 17);
@@ -534,7 +549,7 @@ impl<'a> Probe<'a> {
             self.length,
         );
         Sample {
-            position: slider.linear_deviation,
+            position,
             authority,
         }
     }

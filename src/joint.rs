@@ -123,6 +123,15 @@ pub(super) fn slider_position(
     moving: (FrameReference, Pose),
     length: f64,
 ) -> Option<f64> {
+    slider_coordinate(ground, moving, length).map(|(position, _)| position)
+}
+
+/// Evaluate slider travel and its scaled row for the moving endpoint.
+pub(super) fn slider_coordinate(
+    ground: (FrameReference, Pose),
+    moving: (FrameReference, Pose),
+    length: f64,
+) -> Option<(f64, Tangent)> {
     let ((ground, ground_pose), (moving, moving_pose)) = (ground, moving);
     let origins = Origins::new(
         (ground_pose, ground.origin),
@@ -131,7 +140,11 @@ pub(super) fn slider_position(
     );
     let [travel, _] = frame_axes(ground_pose, ground.rotation);
     let position = length * dot(origins.separation, travel);
-    position.is_finite().then_some(position)
+    let [tx, ty, tz] = travel;
+    let [rx, ry, rz] = cross(origins.offset_b, travel);
+    position
+        .is_finite()
+        .then_some((position, [tx, ty, tz, rx, ry, rz]))
 }
 
 fn frame_angle([x_a, z_a]: [[f64; 3]; 2], [x_b, z_b]: [[f64; 3]; 2]) -> f64 {

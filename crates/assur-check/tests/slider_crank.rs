@@ -17,17 +17,7 @@ fn crank_sweep_and_reversal_in_both_units_and_world_frames() {
     let options = SolveOptions::default();
     for units in [1.0, 1000.0] {
         let fixture = slider_crank_fixture(units);
-        let axis_scale = libm::sin(0.33) / 14.0_f64.sqrt();
-        let transformed_world = Pose {
-            translation: [5.0 * units, -3.0 * units, 2.0 * units],
-            rotation: [
-                libm::cos(0.33),
-                axis_scale,
-                2.0 * axis_scale,
-                -3.0 * axis_scale,
-            ],
-        };
-        for world in [Pose::IDENTITY, transformed_world] {
+        for world in world_frames(units) {
             let mut assembly = fixture.assembly();
             for body in &mut assembly.bodies {
                 body.pose = compose(world, body.pose);
@@ -146,6 +136,194 @@ fn crank_drive_rejection_preserves_the_full_report_for_retry() {
 }
 
 #[test]
+fn slider_drive_approaches_each_fold_from_both_sides_and_retries() {
+    use SliderCrankError::{InvalidTarget, Rejected};
+    use SliderCrankRejection::{IterationLimit, Singularity, Stalled};
+
+    let options = SolveOptions::default();
+    for units in [1.0, 1000.0] {
+        let fixture = slider_crank_fixture(units);
+        for world in world_frames(units) {
+            let mut assembly = fixture.assembly();
+            for body in &mut assembly.bodies {
+                body.pose = compose(world, body.pose);
+            }
+            for (fold, seed, direction) in [(1.0, 3.0 * FRAC_PI_4, 1.0), (3.0, FRAC_PI_4, -1.0)] {
+                for side in [-1.0, 1.0] {
+                    let mut session =
+                        SliderCrankSession::new(&assembly, session_spec(&fixture)).unwrap();
+                    let start = session
+                        .drive_crank_to(side * seed, options)
+                        .unwrap()
+                        .clone();
+                    assert_crank_pose(&assembly, &fixture, &start, side * seed, true, units);
+                    let first_target = (fold + direction * 0.05) * units;
+                    for max_iterations in [0, 1] {
+                        assert_eq!(
+                            session.drive_slider_to(first_target, SolveOptions { max_iterations }),
+                            Err(Rejected(IterationLimit))
+                        );
+                        assert_eq!(session.report(), &start);
+                    }
+                    for gap in [0.05, 0.01] {
+                        let target = (fold + direction * gap) * units;
+                        let accepted = session.drive_slider_to(target, options).unwrap();
+                        assert_slider_pose(&assembly, &fixture, accepted, target, side, units);
+                    }
+                    let before = session.report().clone();
+                    let tolerance = assembly.tolerances.linear;
+                    for (target, error) in [
+                        (fold * units, Rejected(Singularity)),
+                        (
+                            fold * units + direction * 0.5 * tolerance,
+                            Rejected(Singularity),
+                        ),
+                        (
+                            fold * units - direction * 0.5 * tolerance,
+                            Rejected(Singularity),
+                        ),
+                        (
+                            fold * units + direction * 18.0 * tolerance,
+                            Rejected(Singularity),
+                        ),
+                        ((fold - direction * 0.05) * units, Rejected(Stalled)),
+                        (f64::INFINITY, InvalidTarget),
+                        (f64::NAN, InvalidTarget),
+                    ] {
+                        assert_eq!(session.drive_slider_to(target, options), Err(error));
+                        assert_eq!(session.report(), &before);
+                    }
+                    for gap in [0.005, 1e-6, 2e-7] {
+                        let target = (fold + direction * gap) * units;
+                        let accepted = session.drive_slider_to(target, options).unwrap();
+                        assert_slider_pose(&assembly, &fixture, accepted, target, side, units);
+                    }
+                    let driven = session.report().clone();
+                    let released = session.release();
+                    assert_crank_pose(
+                        &assembly,
+                        &fixture,
+                        released,
+                        driven.crank_phase,
+                        false,
+                        units,
+                    );
+                    assert_eq!(released.placements, driven.placements);
+                    assert_eq!(released.mates, driven.mates);
+                    assert_eq!(released.crank_phase, driven.crank_phase);
+                    assert_eq!(released.slider_position, driven.slider_position);
+
+                    // This solved crank pose has nonzero slider authority, but
+                    // its own measured travel is already inside the fold band.
+                    let near_phase = side * if fold == 1.0 { PI - 1e-4 } else { 1e-4 };
+                    let near = session.drive_crank_to(near_phase, options).unwrap().clone();
+                    assert_crank_pose(&assembly, &fixture, &near, near_phase, true, units);
+                    assert_eq!(
+                        session.drive_slider_to(near.slider_position, options),
+                        Err(Rejected(Singularity))
+                    );
+                    assert_eq!(session.report(), &near);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn slider_departure_from_each_fold_requires_a_crank_direction() {
+    use SliderCrankError::Rejected;
+    use SliderCrankRejection::BranchAmbiguity;
+
+    let options = SolveOptions::default();
+    for units in [1.0, 1000.0] {
+        let fixture = slider_crank_fixture(units);
+        for world in world_frames(units) {
+            let mut assembly = fixture.assembly();
+            for body in &mut assembly.bodies {
+                body.pose = compose(world, body.pose);
+            }
+            for (fold, offset, target) in [(0.0, 0.1, 2.99), (PI, PI - 0.1, 1.01)] {
+                let mut departed = Vec::new();
+                for side in [-1.0, 1.0] {
+                    let mut session =
+                        SliderCrankSession::new(&assembly, session_spec(&fixture)).unwrap();
+                    // Solve to both folds so this also exercises finite drive tolerances.
+                    session.drive_crank_to(FRAC_PI_4, options).unwrap();
+                    session.drive_crank_to(fold, options).unwrap();
+                    let folded = session.release().clone();
+                    assert_crank_pose(&assembly, &fixture, &folded, fold, false, units);
+                    assert_eq!(
+                        session.drive_slider_to(target * units, options),
+                        Err(Rejected(BranchAmbiguity))
+                    );
+                    assert_eq!(session.report(), &folded);
+                    let branch = session
+                        .drive_crank_to(side * offset, options)
+                        .unwrap()
+                        .clone();
+                    assert_crank_pose(&assembly, &fixture, &branch, side * offset, true, units);
+                    departed.push(branch);
+                    let accepted = session.drive_slider_to(target * units, options).unwrap();
+                    assert_slider_pose(&assembly, &fixture, accepted, target * units, side, units);
+                }
+                assert_ne!(departed[0].placements, departed[1].placements);
+                assert!(
+                    (departed[0].slider_position - departed[1].slider_position).abs()
+                        <= 1e-7 * units
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn slider_drive_uses_the_authored_rod_branch_and_geometric_fold_phases() {
+    use SliderCrankError::Rejected;
+    use SliderCrankRejection::{BranchAmbiguity, Singularity};
+
+    let fixture = slider_crank_fixture(1.0);
+    let mut assembly = fixture.assembly();
+    assembly.bodies[2].pose.rotation = [0.0, 0.0, 0.0, 1.0];
+    assembly.bodies[3].pose.translation[0] = -1.0;
+    let spec = SliderCrankSpec {
+        ground_direction: [0.0, 1.0, 0.0],
+        ..session_spec(&fixture)
+    };
+    let options = SolveOptions::default();
+    let mut session = SliderCrankSession::new(&assembly, spec).unwrap();
+    let initial = session.report().clone();
+    assert_eq!(initial.crank_phase, -FRAC_PI_2);
+    assert_eq!(
+        session.drive_slider_to(-2.0, options),
+        Err(Rejected(BranchAmbiguity))
+    );
+    assert_eq!(session.report(), &initial);
+    let crank = session.drive_crank_to(-FRAC_PI_4, options).unwrap();
+    assert!(
+        check_mixed(&assembly, &crank.placements)
+            .unwrap()
+            .is_satisfied()
+    );
+    for target in [-2.95, -1.05, -2.95] {
+        let report = session.drive_slider_to(target, options).unwrap();
+        let check = check_mixed(&assembly, &report.placements).unwrap();
+        assert!(check.is_satisfied(), "{check:?}");
+        let angle = report.crank_phase + FRAC_PI_2;
+        assert!((0.0..PI).contains(&angle));
+        let oracle = -fixture.analytic_placements(PI - angle)[&40].translation[0];
+        assert!((report.slider_position - oracle).abs() <= 1e-7);
+        assert!((report.slider_position - target).abs() <= assembly.tolerances.linear);
+        assert_drive_rank(report);
+    }
+    let before = session.report().clone();
+    assert_eq!(
+        session.drive_slider_to(-3.0, options),
+        Err(Rejected(Singularity))
+    );
+    assert_eq!(session.report(), &before);
+}
+
+#[test]
 fn crank_session_uses_authored_joint_roles_and_slider_zero() {
     let mut fixture = slider_crank_fixture(1.0);
     // Put the crank in the last tangent block and rename its outer pin
@@ -192,6 +370,19 @@ fn crank_session_uses_authored_joint_roles_and_slider_zero() {
             .map(|mate| (mate.mate, mate.reference_a, mate.reference_b))
             .collect::<Vec<_>>(),
         [(200, 21, 11), (202, 41, 32), (203, 42, 12), (204, 31, 22)]
+    );
+    let slider_target = 2.5;
+    let report = session
+        .drive_slider_to(slider_target, SolveOptions::default())
+        .unwrap();
+    let checked = check_mixed(&assembly, &report.placements).unwrap();
+    assert!(checked.is_satisfied(), "{checked:?}");
+    assert_eq!(report.freedom.rank, 18);
+    assert!(report.crank_phase.is_sign_positive());
+    assert!((report.slider_position - slider_target).abs() <= assembly.tolerances.linear);
+    assert!(
+        (report.placements[&40].translation[0] + 0.75 - slider_target).abs()
+            <= assembly.tolerances.linear
     );
 }
 
@@ -314,6 +505,61 @@ fn assert_crank_pose(
     driven: bool,
     units: f64,
 ) {
+    let (measured_phase, _) = assert_linkage_pose(assembly, fixture, report, angle, units);
+    if driven {
+        let active = report.active_drive.unwrap();
+        assert_eq!(active.coordinate, SliderCrankCoordinate::CrankAngle);
+        assert_eq!(active.mate, 200);
+        assert_eq!(active.target, angle);
+        assert!(active.error.abs() <= assembly.tolerances.angular);
+        assert!((active.error - signed_delta(angle, measured_phase)).abs() <= 1e-14);
+        assert_drive_rank(report);
+    } else {
+        assert_eq!(report.active_drive, None);
+        assert_eq!(report.freedom.rank, 17);
+        assert_eq!(report.freedom.mechanism_dof, 1);
+    }
+}
+
+fn assert_slider_pose(
+    assembly: &MixedAssembly,
+    fixture: &SliderCrankFixture,
+    report: &SliderCrankReport,
+    target: f64,
+    side: f64,
+    units: f64,
+) {
+    let ground = report.placements[&10];
+    let crank = compose(inverse(ground), report.placements[&20]);
+    let [x, y, _] = rotate(crank.rotation, [1.0, 0.0, 0.0]);
+    let angle = libm::atan2(y, x);
+    assert_eq!(angle.signum(), side);
+    let (_, measured_slider) = assert_linkage_pose(assembly, fixture, report, angle, units);
+    let active = report.active_drive.unwrap();
+    assert_eq!(active.coordinate, SliderCrankCoordinate::SliderPosition);
+    assert_eq!(active.mate, 203);
+    assert_eq!(active.target, target);
+    assert!(active.error.abs() <= assembly.tolerances.linear);
+    assert!((active.error - (measured_slider - target)).abs() <= 1e-14 * units);
+    assert_drive_rank(report);
+}
+
+fn assert_drive_rank(report: &SliderCrankReport) {
+    assert_eq!(report.freedom.rank, 18);
+    assert_eq!(report.freedom.mechanism_dof, 0);
+    assert_eq!(
+        report.freedom.body_dof,
+        [(10, 0), (20, 0), (30, 0), (40, 0)].into()
+    );
+}
+
+fn assert_linkage_pose(
+    assembly: &MixedAssembly,
+    fixture: &SliderCrankFixture,
+    report: &SliderCrankReport,
+    angle: f64,
+    units: f64,
+) -> (f64, f64) {
     let ground = assembly
         .bodies
         .iter()
@@ -388,24 +634,21 @@ fn assert_crank_pose(
 
     assert_eq!(report.freedom.body_dof[&10], 0);
     assert!(report.freedom.floating_components.is_empty());
-    if driven {
-        let active = report.active_drive.unwrap();
-        assert_eq!(active.coordinate, SliderCrankCoordinate::CrankAngle);
-        assert_eq!(active.mate, 200);
-        assert_eq!(active.target, angle);
-        assert!(active.error.abs() <= assembly.tolerances.angular);
-        assert!((active.error - signed_delta(angle, measured_phase)).abs() <= 1e-14);
-        assert_eq!(report.freedom.rank, 18);
-        assert_eq!(report.freedom.mechanism_dof, 0);
-        assert_eq!(
-            report.freedom.body_dof,
-            [(10, 0), (20, 0), (30, 0), (40, 0)].into()
-        );
-    } else {
-        assert_eq!(report.active_drive, None);
-        assert_eq!(report.freedom.rank, 17);
-        assert_eq!(report.freedom.mechanism_dof, 1);
-    }
+    (measured_phase, measured_slider)
+}
+
+fn world_frames(units: f64) -> [Pose; 2] {
+    let axis_scale = libm::sin(0.33) / 14.0_f64.sqrt();
+    let transformed_world = Pose {
+        translation: [5.0 * units, -3.0 * units, 2.0 * units],
+        rotation: [
+            libm::cos(0.33),
+            axis_scale,
+            2.0 * axis_scale,
+            -3.0 * axis_scale,
+        ],
+    };
+    [Pose::IDENTITY, transformed_world]
 }
 
 fn signed_delta(from: f64, to: f64) -> f64 {
