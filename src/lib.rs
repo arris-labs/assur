@@ -12,6 +12,8 @@ extern crate self as assur;
 mod fixture;
 
 mod geometry;
+#[cfg(test)]
+mod joint;
 mod model;
 mod shoulder;
 mod solve;

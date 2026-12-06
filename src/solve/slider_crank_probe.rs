@@ -1,0 +1,380 @@
+use super::slider_crank_fixture::{FrameAttachment, SliderCrankFixture, slider_crank_fixture};
+use super::{dot, length_scale};
+use crate::concentric::{eliminate_jacobian, jacobian_scale, numerical_rank};
+use crate::geometry::{TANGENT_DIMENSION, Tangent, apply_increment, norm, subtract};
+use crate::{AxisReference, BodyId, Placements, Pose, Reference, joint, shoulder, spin};
+use std::array::from_fn;
+use std::f64::consts::{FRAC_PI_2, PI};
+
+const COLUMNS: usize = 3 * TANGENT_DIMENSION;
+
+#[test]
+fn slider_crank_joint_jacobians_at_both_tilted_endpoints() {
+    for units_per_metre in [1.0, 1000.0] {
+        let length = 3.0 * units_per_metre;
+        let scale = |point: [f64; 3]| point.map(|value| value * units_per_metre);
+        let tilt = |angles: [f64; 3]| {
+            let [x, y, z] = angles;
+            apply_increment(Pose::IDENTITY, [0.0, 0.0, 0.0, x, y, z], length)
+                .unwrap()
+                .rotation
+        };
+        let poses = [
+            Pose {
+                rotation: tilt([0.3, -0.2, 0.1]),
+                translation: scale([2.0, -0.5, 1.0]),
+            },
+            Pose {
+                rotation: tilt([-0.2, 0.4, 0.3]),
+                translation: scale([-0.5, 1.5, 4.0]),
+            },
+        ];
+        let axis_a = AxisReference {
+            id: 11,
+            body: 10,
+            origin: scale([1.0, 0.5, -0.25]),
+            direction: [1.0, -2.0, 3.0],
+        };
+        let axis_b = AxisReference {
+            id: 21,
+            body: 20,
+            origin: scale([-0.5, 0.75, 1.0]),
+            direction: [-2.0, 1.0, 3.0],
+        };
+        let clock_a = tilt([0.1, 0.5, -0.4]);
+        let clock_b = tilt([-0.4, -0.15, 0.2]);
+        check_endpoint_differences("revolute", units_per_metre, poses, length, |[a, b]| {
+            joint::revolute((&axis_a, a), (&axis_b, b), length).unwrap()
+        });
+        check_endpoint_differences("slider", units_per_metre, poses, length, |[a, b]| {
+            joint::slider(
+                (a, axis_a.origin, clock_a),
+                (b, axis_b.origin, clock_b),
+                length,
+            )
+            .unwrap()
+        });
+    }
+}
+
+fn check_endpoint_differences<const N: usize>(
+    kind: &str,
+    units_per_metre: f64,
+    poses: [Pose; 2],
+    length: f64,
+    evaluate: impl Fn([Pose; 2]) -> joint::Evaluation<N>,
+) {
+    const STEP: f64 = 1e-5;
+    const MAX_ERROR: f64 = 1e-9;
+    let evaluation = evaluate(poses);
+    assert!(evaluation.linear_deviation > 0.0);
+    assert!(evaluation.angular_deviation > 0.0);
+    let mut max_error: f64 = 0.0;
+    for (endpoint, block) in evaluation.jacobians.iter().enumerate() {
+        for column in 0..TANGENT_DIMENSION {
+            let residual_at = |step| {
+                let mut increment = [0.0; TANGENT_DIMENSION];
+                increment[column] = step;
+                let mut perturbed = poses;
+                perturbed[endpoint] = apply_increment(poses[endpoint], increment, length).unwrap();
+                evaluate(perturbed).residual
+            };
+            let plus = residual_at(STEP);
+            let minus = residual_at(-STEP);
+            for (row, entries) in block.iter().enumerate() {
+                let numerical = (plus[row] - minus[row]) / (2.0 * STEP);
+                let error = (numerical - entries[column]).abs();
+                assert!(
+                    error <= MAX_ERROR,
+                    "{kind}, {units_per_metre} units per metre, endpoint {endpoint}, row {row}, column {column}: analytic {}, numerical {numerical}",
+                    entries[column],
+                );
+                max_error = max_error.max(error);
+            }
+        }
+    }
+    eprintln!("{kind}, {units_per_metre} units per metre: max error {max_error:.6e}");
+}
+
+#[test]
+fn slider_crank_rank_and_authority_on_both_sides_of_each_fold() {
+    for units in [1.0, 1000.0] {
+        let fixture = slider_crank_fixture(units);
+        let probe = Probe::new(&fixture);
+        assert_eq!(probe.length, 3.0 * units);
+        assert_eq!(
+            fixture.analytic_placements(0.0),
+            super::initial_placements(&fixture.bodies)
+        );
+        for (angle, expected_x) in [
+            (-FRAC_PI_2, libm::sqrt(3.0)),
+            (FRAC_PI_2, libm::sqrt(3.0)),
+            (0.0, 3.0),
+            (PI, 1.0),
+        ] {
+            let folded = angle == 0.0 || angle == PI;
+            let sample = probe.measure(angle, folded);
+            assert!((sample.position / units - expected_x).abs() <= 1e-14);
+        }
+        for fold in [0.0, PI] {
+            let folded = probe.measure(fold, true);
+            for side in [-1.0, 1.0] {
+                let mut prior = f64::INFINITY;
+                for offset in [1e-1, 1e-2, 1e-3, 1e-4, 0.5 * fixture.tolerances.angular] {
+                    let sample = probe.measure(fold + side * offset, false);
+                    let expected_sign = if fold == 0.0 { -side } else { side };
+                    assert_eq!(sample.authority.signum(), expected_sign);
+                    assert!(sample.authority.abs() < prior);
+                    prior = sample.authority.abs();
+                    let gap = (sample.position - folded.position).abs();
+                    if offset == 1e-4 {
+                        assert!(0.0 < gap && gap < fixture.tolerances.linear);
+                    }
+                    if offset < fixture.tolerances.angular {
+                        assert!(gap < fixture.tolerances.linear);
+                        let at_fold = fixture.analytic_placements(fold);
+                        for (body, pose) in fixture.analytic_placements(fold + side * offset) {
+                            let reference = at_fold[&body];
+                            assert!(
+                                norm(subtract(pose.translation, reference.translation))
+                                    <= fixture.tolerances.linear
+                            );
+                            let quaternion_dot = dot(&pose.rotation, &reference.rotation);
+                            let sign = quaternion_dot.signum();
+                            let chord = (0..4)
+                                .map(|i| (sign * pose.rotation[i] - reference.rotation[i]).powi(2))
+                                .sum::<f64>()
+                                .sqrt();
+                            assert!(4.0 * libm::asin(0.5 * chord) <= fixture.tolerances.angular);
+                        }
+                    }
+                    eprintln!(
+                        "{units} units per metre, fold {fold:.6}, offset {:+.2e}, normalized gap {:.6e}",
+                        side * offset,
+                        gap / probe.length
+                    );
+                }
+            }
+        }
+    }
+}
+
+struct Probe<'a> {
+    fixture: &'a SliderCrankFixture,
+    length: f64,
+    free: [BodyId; 3],
+}
+
+struct Sample {
+    position: f64,
+    authority: f64,
+}
+
+impl<'a> Probe<'a> {
+    fn new(fixture: &'a SliderCrankFixture) -> Self {
+        let free = fixture
+            .bodies
+            .iter()
+            .filter(|body| !body.grounded)
+            .map(|body| body.id)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let revolute_references = fixture
+            .revolutes
+            .iter()
+            .flat_map(|mate| [Reference::Axis(mate.a), Reference::Axis(mate.b)]);
+        // The existing scale takes origins from the existing reference records.
+        // Use the slider frames' origins in the same calculation for the probe.
+        let slider_origins = [fixture.slider.a, fixture.slider.b].map(|frame| {
+            Reference::Axis(AxisReference {
+                id: frame.id,
+                body: frame.body,
+                origin: frame.origin,
+                direction: joint::frame_axes(Pose::IDENTITY, frame.rotation)[0],
+            })
+        });
+        let length = length_scale(
+            &fixture.bodies,
+            revolute_references.chain(slider_origins),
+            [],
+            fixture.tolerances.linear,
+        );
+        Self {
+            fixture,
+            length,
+            free,
+        }
+    }
+
+    fn measure(&self, angle: f64, folded: bool) -> Sample {
+        let fixture = self.fixture;
+        let placements = fixture.analytic_placements(angle);
+        assert!(placements.values().all(|pose| pose.validate().is_ok()));
+        assert_eq!(placements[&fixture.slider.a.body], Pose::IDENTITY);
+        let hard = self.hard_jacobian(&placements);
+        let crank_mate = &fixture.revolutes[0];
+        let crank_geometry = spin::Geometry::new(
+            placements[&crank_mate.a.body],
+            crank_mate.a.direction,
+            fixture.ground_direction,
+            fixture.crank_direction,
+        )
+        .unwrap();
+        let crank = crank_geometry
+            .evaluate(placements[&crank_mate.b.body])
+            .unwrap();
+        let mut crank_row = vec![0.0; COLUMNS];
+        self.add_endpoint(&mut crank_row, crank_mate.b.body, &crank.jacobian);
+        let slider_mate = &fixture.slider;
+        let pose_a = placements[&slider_mate.a.body];
+        let pose_b = placements[&slider_mate.b.body];
+        let direction = joint::frame_axes(Pose::IDENTITY, slider_mate.a.rotation)[0];
+        let slider = shoulder::evaluate(
+            (pose_a, slider_mate.a.origin, direction),
+            (pose_b, slider_mate.b.origin),
+            0.0,
+            self.length,
+        )
+        .unwrap();
+        let mut slider_row = vec![0.0; COLUMNS];
+        self.add_endpoint(&mut slider_row, slider_mate.a.body, &slider.jacobian_a);
+        self.add_endpoint(&mut slider_row, slider_mate.b.body, &slider.jacobian_b);
+
+        let hard_probe = eliminate(&hard);
+        assert_eq!(hard_probe.rank, 17);
+        if !folded {
+            for body in 0..self.free.len() {
+                assert_eq!(numerical_rank(&hard, jacobian_scale(&hard), Some(body)), 12);
+            }
+        }
+        let mut augmented = hard.clone();
+        augmented.push(crank_row.clone());
+        let crank_probe = eliminate(&augmented);
+        assert_eq!(crank_probe.rank, 18);
+        *augmented.last_mut().unwrap() = slider_row.clone();
+        let slider_probe = eliminate(&augmented);
+        assert_eq!(slider_probe.rank, if folded { 17 } else { 18 });
+
+        let mut null = hard_probe.null_direction();
+        assert!(hard.iter().all(|row| dot(row, &null).abs() <= 1e-14));
+        if dot(&crank_row, &null) < 0.0 {
+            null = null.map(|value| -value);
+        }
+        let crank_authority = dot(&crank_row, &null);
+        assert!(crank_authority > 0.0);
+        let authority = dot(&slider_row, &null);
+        let (radius, rod) = fixture.lengths();
+        let (sine, cosine) = (libm::sin(angle), libm::cos(angle));
+        let pin_y = radius * sine;
+        let rod_x = libm::sqrt(rod * rod - pin_y * pin_y);
+        let oracle_derivative = -pin_y * (1.0 + radius * cosine / rod_x);
+        assert!((authority / crank_authority - oracle_derivative / self.length).abs() <= 1e-14);
+        if folded {
+            assert_eq!(authority, 0.0);
+        }
+        let hard_last = hard_probe.pivots[16];
+        let crank_last = crank_probe.pivots[17];
+        let slider_last = slider_probe.pivots[17];
+        eprintln!(
+            "L={:.0}, angle {angle:+.10}, pivots hard/crank/slider {hard_last:.6e}/{crank_last:.6e}/{slider_last:.6e}, slider authority {authority:+.6e}",
+            self.length,
+        );
+        Sample {
+            position: slider.linear_deviation,
+            authority,
+        }
+    }
+
+    fn hard_jacobian(&self, poses: &Placements) -> Vec<Vec<f64>> {
+        let fixture = self.fixture;
+        assert!(fixture.revolutes.each_ref().map(|mate| mate.id).is_sorted());
+        assert!(fixture.revolutes[2].id < fixture.slider.id);
+        let mut hard = Vec::new();
+        for mate in &fixture.revolutes {
+            let a = (&mate.a, poses[&mate.a.body]);
+            let b = (&mate.b, poses[&mate.b.body]);
+            let evaluation = joint::revolute(a, b, self.length).unwrap();
+            hard.extend(self.hard_rows(evaluation, [mate.a.body, mate.b.body]));
+        }
+        let frame =
+            |endpoint: FrameAttachment| (poses[&endpoint.body], endpoint.origin, endpoint.rotation);
+        let mate = &fixture.slider;
+        let evaluation = joint::slider(frame(mate.a), frame(mate.b), self.length).unwrap();
+        hard.extend(self.hard_rows(evaluation, [mate.a.body, mate.b.body]));
+        hard
+    }
+
+    fn hard_rows<const N: usize>(
+        &self,
+        evaluation: joint::Evaluation<N>,
+        bodies: [BodyId; 2],
+    ) -> [Vec<f64>; N] {
+        assert!(evaluation.linear_deviation <= self.fixture.tolerances.linear);
+        assert!(evaluation.angular_deviation <= self.fixture.tolerances.angular);
+        from_fn(|row| {
+            let mut assembled = vec![0.0; COLUMNS];
+            for (body, jacobian) in bodies.into_iter().zip(&evaluation.jacobians) {
+                self.add_endpoint(&mut assembled, body, &jacobian[row]);
+            }
+            assembled
+        })
+    }
+
+    fn add_endpoint(&self, row: &mut [f64], body: BodyId, block: &Tangent) {
+        if let Ok(index) = self.free.binary_search(&body) {
+            let start = index * TANGENT_DIMENSION;
+            for (column, entry) in row[start..start + TANGENT_DIMENSION].iter_mut().zip(block) {
+                *column += entry;
+            }
+        }
+    }
+}
+
+struct Elimination {
+    matrix: Vec<Vec<f64>>,
+    columns: [usize; COLUMNS],
+    pivots: [f64; COLUMNS],
+    rank: usize,
+}
+
+impl Elimination {
+    fn null_direction(&self) -> [f64; COLUMNS] {
+        assert_eq!(self.rank, COLUMNS - 1);
+        let mut permuted = [0.0; COLUMNS];
+        permuted[COLUMNS - 1] = 1.0;
+        for i in (0..self.rank).rev() {
+            let row = &self.matrix[i];
+            permuted[i] = -dot(&row[i + 1..], &permuted[i + 1..]) / row[i];
+        }
+        let length = dot(&permuted, &permuted).sqrt();
+        let mut null = [0.0; COLUMNS];
+        for (value, column) in permuted.into_iter().zip(self.columns) {
+            null[column] = value / length;
+        }
+        null
+    }
+}
+
+fn eliminate(jacobian: &[Vec<f64>]) -> Elimination {
+    let scale = jacobian_scale(jacobian);
+    let mut matrix = jacobian
+        .iter()
+        .map(|row| row.iter().map(|value| value / scale).collect())
+        .collect::<Vec<_>>();
+    let mut columns = from_fn(|column| column);
+    let mut pivots = [0.0; COLUMNS];
+    let rank = eliminate_jacobian(&mut matrix, |diagonal, column, magnitude| {
+        if let Some(column) = column {
+            columns.swap(diagonal, column);
+        }
+        pivots[diagonal] = magnitude;
+    });
+    assert_eq!(rank, numerical_rank(jacobian, scale, None));
+    Elimination {
+        matrix,
+        columns,
+        pivots,
+        rank,
+    }
+}

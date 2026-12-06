@@ -9,6 +9,11 @@ use std::collections::BTreeMap;
 
 mod freedom;
 mod shaft_spin;
+#[cfg(test)]
+#[path = "../tests/fixtures/slider_crank.rs"]
+mod slider_crank_fixture;
+#[cfg(test)]
+mod slider_crank_probe;
 
 use freedom::report_freedom;
 pub use freedom::{FloatingComponentFreedom, FreedomReport};

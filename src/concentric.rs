@@ -108,7 +108,15 @@ pub(super) fn numerical_rank(
                 .collect()
         })
         .collect();
-    let columns = matrix[0].len();
+    eliminate_jacobian(&mut matrix, |_, _, _| {})
+}
+
+/// Eliminate a normalized Jacobian, visiting the pivot magnitude and any column swap.
+pub(super) fn eliminate_jacobian(
+    matrix: &mut [Vec<f64>],
+    mut observe_pivot: impl FnMut(usize, Option<usize>, f64),
+) -> usize {
+    let columns = matrix.first().map_or(0, Vec::len);
     for diagonal in 0..matrix.len().min(columns) {
         let (mut pivot_row, mut pivot_column) = (diagonal, diagonal);
         let mut largest = 0.0;
@@ -121,10 +129,12 @@ pub(super) fn numerical_rank(
             }
         }
         if largest <= RANK_RELATIVE_THRESHOLD {
+            observe_pivot(diagonal, None, largest);
             return diagonal;
         }
+        observe_pivot(diagonal, Some(pivot_column), largest);
         matrix.swap(diagonal, pivot_row);
-        for row in &mut matrix {
+        for row in &mut *matrix {
             row.swap(diagonal, pivot_column);
         }
         let (processed, remaining) = matrix.split_at_mut(diagonal + 1);

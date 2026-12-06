@@ -1,0 +1,34 @@
+{
+  "bodies": [
+    { "id": 10, "grounded": true, "translation": [0, 0, 0], "rotation": [1, 0, 0, 0] },
+    { "id": 20, "grounded": false, "translation": [0, 0, 0], "rotation": [1, 0, 0, 0] },
+    { "id": 30, "grounded": false, "translation": [1, 0, 0], "rotation": [1, 0, 0, 0] },
+    { "id": 40, "grounded": false, "translation": [3, 0, 0], "rotation": [1, 0, 0, 0] }
+  ],
+  "revolutes": [
+    {
+      "id": 200,
+      "a": { "id": 11, "body": 10, "origin": [0, 0, 0], "direction": [0, 0, 1] },
+      "b": { "id": 21, "body": 20, "origin": [0, 0, 0], "direction": [0, 0, 1] }
+    },
+    {
+      "id": 201,
+      "a": { "id": 22, "body": 20, "origin": [1, 0, 0], "direction": [0, 0, 1] },
+      "b": { "id": 31, "body": 30, "origin": [0, 0, 0], "direction": [0, 0, 1] }
+    },
+    {
+      "id": 202,
+      "a": { "id": 32, "body": 30, "origin": [2, 0, 0], "direction": [0, 0, 1] },
+      "b": { "id": 41, "body": 40, "origin": [0, 0, 0], "direction": [0, 0, 1] }
+    }
+  ],
+  "slider": {
+    "id": 203,
+    "a": { "id": 12, "body": 10, "origin": [0, 0, 0], "rotation": [1, 0, 0, 0] },
+    "b": { "id": 42, "body": 40, "origin": [0, 0, 0], "rotation": [1, 0, 0, 0] }
+  },
+  "ground_direction": [1, 0, 0],
+  "crank_direction": [1, 0, 0],
+  "linear_tolerance": 1e-8,
+  "angular_tolerance": 1e-8
+}
