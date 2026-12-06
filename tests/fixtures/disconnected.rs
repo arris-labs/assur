@@ -1,11 +1,7 @@
 use assur::Assembly;
 use serde::Deserialize;
 
-#[allow(dead_code)]
-#[path = "concentric.rs"]
-mod concentric;
-
-use concentric::{concentric_fixture, scale_assembly_lengths};
+use super::concentric::{concentric_fixture, scale_assembly_lengths};
 
 #[derive(Deserialize)]
 struct Edit {

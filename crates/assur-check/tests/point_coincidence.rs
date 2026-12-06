@@ -4,7 +4,12 @@ use assur_check::check_mixed;
 #[path = "../../../tests/fixtures/point_coincidence.rs"]
 mod support;
 
-use support::{point_fixture, scale_pose_lengths};
+#[allow(dead_code)]
+#[path = "../../../tests/fixtures/concentric.rs"]
+mod concentric;
+
+use concentric::scale_pose_lengths;
+use support::point_fixture;
 
 #[test]
 fn three_planes_fix_the_point_and_leave_all_rotations_free() {

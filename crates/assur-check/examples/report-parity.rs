@@ -17,7 +17,7 @@ mod disconnected;
 #[path = "../../../tests/fixtures/point_coincidence.rs"]
 mod point_coincidence;
 
-use shoulder::concentric::{concentric_fixture, scale_assembly_lengths};
+use shoulder::concentric::{self, concentric_fixture, scale_assembly_lengths};
 use shoulder::{scale_mixed_assembly_lengths, scale_pose_lengths, shoulder_fixture};
 use spin::{SpinStep, shoulder, spin_fixture};
 
@@ -53,7 +53,7 @@ fn replay_point_coincidence(scale: f64) {
     for candidate in candidates {
         let shaft = &mut assembly.bodies[1];
         assert_eq!(shaft.id, 20);
-        shaft.pose = point_coincidence::scale_pose_lengths(candidate.pose.into(), scale);
+        shaft.pose = scale_pose_lengths(candidate.pose.into(), scale);
         replay_mixed(
             &candidate.name,
             &assembly,

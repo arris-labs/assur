@@ -6,6 +6,10 @@ use assur::{
 #[path = "../../../tests/fixtures/disconnected.rs"]
 mod support;
 
+#[allow(dead_code)]
+#[path = "../../../tests/fixtures/concentric.rs"]
+mod concentric;
+
 use support::disconnected_fixture;
 
 #[test]

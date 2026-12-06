@@ -4,12 +4,7 @@ use assur::{
 };
 use serde::Deserialize;
 
-#[allow(dead_code)]
-#[path = "concentric.rs"]
-mod concentric;
-
-pub use concentric::scale_pose_lengths;
-use concentric::{PoseRecord, concentric_fixture, scale_assembly_lengths};
+use super::concentric::{PoseRecord, concentric_fixture, scale_assembly_lengths};
 
 #[derive(Deserialize)]
 struct Fixture {
