@@ -79,7 +79,7 @@ The following contract follows [ADR 0005](../adr/0005-shaft-spin-drive.md).
   The chart stores lifts as offsets from the accepted phase. The measured
   phase is +π for exactly antiparallel projections with zero signed triple
   product. The largest entry error in either length variant was `1.33e-11`.
-- [ ] Step 3 **[3]** — Expose the Rust session through `src/lib.rs` and
+- [x] Step 3 **[3]** — Expose the Rust session through `src/lib.rs` and
   reuse the trial loop and freedom calculation in `src/solve.rs`.
   Append the temporary angular row after the sorted hard-mate rows.
   Anchor each trial's angle chart at the accepted phase at the start of
@@ -89,6 +89,14 @@ The following contract follows [ADR 0005](../adr/0005-shaft-spin-drive.md).
   the temporary row and recomputes freedom at the existing pose. Exercise
   typed malformed and unsupported input, zero-budget rollback and the
   batch regressions. Run `cargo test --locked -p assur --lib`.
+  The session owns resolved hard mates and reports the accepted
+  `ShaftSpinReport` through `report()`, `drive_to()` and `release()`.
+  `drive_to()` returns a typed error on rejection and leaves the report
+  intact. For the shoulder normal check, the cross product of the
+  normalized housing-local directions allows eight machine epsilons of
+  roundoff. An external Rust caller exercised drive and release with the
+  Python feature enabled. The native and Wasm batch digests matched the
+  recorded shoulder digests in both units.
 - [ ] Step 4 **[2]** — Add `tests/fixtures/spin.json` and its shared Rust
   reader `tests/fixtures/spin.rs`, reusing the authored concentric and
   shoulder fixtures and the analytic seated candidate. Add the new

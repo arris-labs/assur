@@ -15,7 +15,6 @@ mod geometry;
 mod model;
 mod shoulder;
 mod solve;
-#[cfg(test)]
 mod spin;
 
 pub use model::{
@@ -24,8 +23,9 @@ pub use model::{
     SignedPointPlaneDistanceMate, Tolerances, ValidationError,
 };
 pub use solve::{
-    FreedomReport, InconclusiveReason, MateReport, SolveOptions, SolveOutcome, SolveReport, solve,
-    solve_mixed,
+    FreedomReport, InconclusiveReason, MateReport, ShaftSpinError, ShaftSpinRejection,
+    ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec, SolveOptions, SolveOutcome, SolveReport,
+    solve, solve_mixed,
 };
 
 #[cfg(feature = "python")]

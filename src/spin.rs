@@ -16,6 +16,7 @@ pub(super) fn registered_direction(axis: [f64; 3], direction: [f64; 3]) -> Optio
     Some(direction)
 }
 
+#[derive(Debug)]
 pub(super) struct Geometry {
     axis: [f64; 3],
     bore_projection: [f64; 3],

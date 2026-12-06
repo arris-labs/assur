@@ -1,11 +1,17 @@
 use crate::concentric::{self, jacobian_scale, numerical_rank};
 use crate::geometry::{TANGENT_DIMENSION, Tangent, apply_increment, norm, subtract};
-use crate::shoulder;
 use crate::{
     Assembly, AxisReference, Body, BodyId, Mate, MateId, MixedAssembly, Placements, PlaneReference,
     PointReference, Reference, ReferenceId, ReferenceKind, Tolerances, ValidationError,
 };
+use crate::{shoulder, spin};
 use std::collections::BTreeMap;
+
+mod shaft_spin;
+
+pub use shaft_spin::{
+    ShaftSpinError, ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec,
+};
 
 const INITIAL_DAMPING: f64 = 1e-3;
 const MIN_DAMPING: f64 = 1e-12;
@@ -128,100 +134,272 @@ fn solve_batch(
     tolerances: Tolerances,
     options: SolveOptions,
 ) -> Result<SolveReport, ValidationError> {
-    let references: BTreeMap<_, _> = references
-        .map(|reference| (reference.id(), reference))
-        .collect();
-    let mut mates: Vec<_> = mates.collect();
-    mates.sort_unstable_by_key(Mate::id);
-    let length = length_scale(
-        bodies,
-        references.values().copied(),
-        mates.iter().copied(),
-        tolerances.linear,
-    );
-    let mates = resolve_mates(&references, &mates)?;
-    let mut placements: Placements = bodies.iter().map(|body| (body.id, body.pose)).collect();
-    let mut free_bodies: Vec<_> = bodies
-        .iter()
-        .filter(|body| !body.grounded)
-        .map(|body| body.id)
-        .collect();
-    free_bodies.sort_unstable();
-    let evaluate_poses = |placements: &Placements| evaluate_mates(&mates, placements, length);
-    let mut evaluations = evaluate_poses(&placements);
-    let mut damping = INITIAL_DAMPING;
-    let mut outcome = SolveOutcome::Inconclusive(InconclusiveReason::IterationLimit);
-    for _ in 0..options.max_iterations {
-        if is_satisfied(&evaluations, tolerances) {
-            break;
+    let solver = Solver::new(bodies, references, mates, tolerances)?;
+    let placements = initial_placements(bodies);
+    let evaluations = solver.evaluate_hard(&placements);
+    let result = solver.iterate(placements, evaluations, None, options);
+    let (outcome, freedom) = match result.outcome {
+        Ok(freedom) => (SolveOutcome::Satisfied, Some(freedom)),
+        Err(reason) => (SolveOutcome::Inconclusive(reason), None),
+    };
+    Ok(SolveReport {
+        outcome,
+        placements: result.placements,
+        mates: solver.mate_reports(&result.evaluations.hard),
+        freedom,
+    })
+}
+
+fn initial_placements(bodies: &[Body]) -> Placements {
+    bodies.iter().map(|body| (body.id, body.pose)).collect()
+}
+
+#[derive(Debug)]
+struct Solver {
+    mates: Vec<ResolvedMate>,
+    free_bodies: Vec<BodyId>,
+    length: f64,
+    tolerances: Tolerances,
+}
+
+struct Iteration {
+    placements: Placements,
+    evaluations: Evaluations,
+    outcome: Result<FreedomReport, InconclusiveReason>,
+}
+
+impl Solver {
+    fn new(
+        bodies: &[Body],
+        references: impl Iterator<Item = Reference>,
+        mates: impl Iterator<Item = Mate>,
+        tolerances: Tolerances,
+    ) -> Result<Self, ValidationError> {
+        let references: BTreeMap<_, _> = references
+            .map(|reference| (reference.id(), reference))
+            .collect();
+        let mut mates: Vec<_> = mates.collect();
+        mates.sort_unstable_by_key(Mate::id);
+        let length = length_scale(
+            bodies,
+            references.values().copied(),
+            mates.iter().copied(),
+            tolerances.linear,
+        );
+        let mates = resolve_mates(&references, &mates)?;
+        let mut free_bodies: Vec<_> = bodies
+            .iter()
+            .filter(|body| !body.grounded)
+            .map(|body| body.id)
+            .collect();
+        free_bodies.sort_unstable();
+        Ok(Self {
+            mates,
+            free_bodies,
+            length,
+            tolerances,
+        })
+    }
+
+    fn evaluate_hard(&self, placements: &Placements) -> Evaluations {
+        Evaluations {
+            hard: evaluate_mates(&self.mates, placements, self.length),
+            spin: None,
         }
-        if free_bodies.is_empty() {
-            outcome = SolveOutcome::Inconclusive(InconclusiveReason::Stalled);
-            break;
-        }
-        let Some(cost) = squared_cost(&evaluations) else {
-            outcome = SolveOutcome::Inconclusive(InconclusiveReason::Stalled);
-            break;
+    }
+
+    fn evaluate_trial(
+        &self,
+        placements: &Placements,
+        drive: Option<&Drive<'_>>,
+    ) -> Option<Evaluations> {
+        let spin = match drive {
+            Some(drive) => Some(drive.evaluate(placements)?),
+            None => None,
         };
-        let jacobian = assemble_jacobian(&mates, &evaluations, &free_bodies);
-        let residual: Vec<_> = evaluations
+        Some(Evaluations {
+            spin,
+            ..self.evaluate_hard(placements)
+        })
+    }
+
+    fn jacobian(&self, evaluations: &Evaluations) -> Vec<Vec<f64>> {
+        let mut jacobian = assemble_jacobian(&self.mates, &evaluations.hard, &self.free_bodies);
+        if let Some(spin) = &evaluations.spin {
+            // A spin session has exactly one free body, the shaft.
+            jacobian.push(spin.jacobian.to_vec());
+        }
+        jacobian
+    }
+
+    fn freedom(&self, placements: &Placements, evaluations: &Evaluations) -> FreedomReport {
+        report_freedom(&self.jacobian(evaluations), placements, &self.free_bodies)
+    }
+
+    fn accepted_freedom(
+        &self,
+        placements: &Placements,
+        evaluations: &Evaluations,
+    ) -> Option<FreedomReport> {
+        if !evaluations.is_satisfied(self.tolerances) {
+            return None;
+        }
+        let freedom = self.freedom(placements, evaluations);
+        (evaluations.spin.is_none() || freedom.rank == TANGENT_DIMENSION).then_some(freedom)
+    }
+
+    fn iterate(
+        &self,
+        mut placements: Placements,
+        mut evaluations: Evaluations,
+        drive: Option<&Drive<'_>>,
+        options: SolveOptions,
+    ) -> Iteration {
+        if let Some(freedom) = self.accepted_freedom(&placements, &evaluations) {
+            return Iteration {
+                placements,
+                evaluations,
+                outcome: Ok(freedom),
+            };
+        }
+        let mut damping = INITIAL_DAMPING;
+        let mut reason = InconclusiveReason::IterationLimit;
+        for _ in 0..options.max_iterations {
+            if self.free_bodies.is_empty() {
+                reason = InconclusiveReason::Stalled;
+                break;
+            }
+            let Some(cost) = evaluations.squared_cost() else {
+                reason = InconclusiveReason::Stalled;
+                break;
+            };
+            let jacobian = self.jacobian(&evaluations);
+            let residual = evaluations.residual();
+            let trial = damped_step(&jacobian, &residual, damping)
+                .and_then(|step| {
+                    trial_placements(&placements, &self.free_bodies, &step, self.length)
+                })
+                .and_then(|trial| {
+                    let evaluations = self.evaluate_trial(&trial, drive)?;
+                    Some((trial, evaluations))
+                });
+            if let Some((trial, trial_evaluations)) = trial {
+                if let Some(freedom) = self.accepted_freedom(&trial, &trial_evaluations) {
+                    return Iteration {
+                        placements: trial,
+                        evaluations: trial_evaluations,
+                        outcome: Ok(freedom),
+                    };
+                }
+                if trial_evaluations
+                    .squared_cost()
+                    .is_some_and(|trial_cost| trial_cost < cost)
+                {
+                    placements = trial;
+                    evaluations = trial_evaluations;
+                    damping = (damping / DAMPING_FACTOR).max(MIN_DAMPING);
+                    continue;
+                }
+            }
+            if damping >= MAX_DAMPING {
+                reason = InconclusiveReason::Stalled;
+                break;
+            }
+            damping = (damping * DAMPING_FACTOR).min(MAX_DAMPING);
+        }
+        Iteration {
+            placements,
+            evaluations,
+            outcome: Err(reason),
+        }
+    }
+
+    fn mate_reports(&self, evaluations: &[Option<Evaluation>]) -> Vec<MateReport> {
+        self.mates
+            .iter()
+            .zip(evaluations)
+            .map(|(mate, evaluation)| {
+                let [(reference_a, body_a), (reference_b, body_b)] = mate.endpoints.ids();
+                let deviations = evaluation.as_ref().map(Evaluation::deviations);
+                MateReport {
+                    mate: mate.id,
+                    reference_a,
+                    reference_b,
+                    body_a,
+                    body_b,
+                    linear_deviation: deviations
+                        .map(|(linear, _)| linear)
+                        .filter(|value| value.is_finite()),
+                    angular_deviation: deviations.and_then(|(_, angular)| angular),
+                    satisfied: evaluation
+                        .as_ref()
+                        .is_some_and(|value| value.is_satisfied(self.tolerances)),
+                }
+            })
+            .collect()
+    }
+}
+
+struct Drive<'a> {
+    geometry: &'a spin::Geometry,
+    shaft: BodyId,
+    chart: spin::AngleChart,
+}
+
+impl Drive<'_> {
+    fn evaluate(&self, placements: &Placements) -> Option<SpinEvaluation> {
+        let evaluation = self.geometry.evaluate(*placements.get(&self.shaft)?)?;
+        Some(SpinEvaluation {
+            phase: evaluation.phase,
+            error: self.chart.residual(evaluation.phase)?,
+            jacobian: evaluation.jacobian,
+        })
+    }
+}
+
+struct SpinEvaluation {
+    phase: f64,
+    error: f64,
+    jacobian: Tangent,
+}
+
+struct Evaluations {
+    hard: Vec<Option<Evaluation>>,
+    spin: Option<SpinEvaluation>,
+}
+
+impl Evaluations {
+    fn is_satisfied(&self, tolerances: Tolerances) -> bool {
+        self.hard.iter().all(|evaluation| {
+            evaluation
+                .as_ref()
+                .is_some_and(|value| value.is_satisfied(tolerances))
+        }) && self
+            .spin
+            .as_ref()
+            .is_none_or(|spin| spin.error.abs() <= tolerances.angular)
+    }
+
+    fn residual(&self) -> Vec<f64> {
+        self.hard
             .iter()
             .flatten()
             .flat_map(|evaluation| evaluation.rows().residual.iter().copied())
-            .collect();
-        let trial = damped_step(&jacobian, &residual, damping)
-            .and_then(|step| trial_placements(&placements, &free_bodies, &step, length));
-        if let Some(trial) = trial {
-            let trial_evaluations = evaluate_poses(&trial);
-            if is_satisfied(&trial_evaluations, tolerances)
-                || squared_cost(&trial_evaluations).is_some_and(|trial_cost| trial_cost < cost)
-            {
-                placements = trial;
-                evaluations = trial_evaluations;
-                damping = (damping / DAMPING_FACTOR).max(MIN_DAMPING);
-                continue;
-            }
-        }
-        if damping >= MAX_DAMPING {
-            outcome = SolveOutcome::Inconclusive(InconclusiveReason::Stalled);
-            break;
-        }
-        damping = (damping * DAMPING_FACTOR).min(MAX_DAMPING);
+            .chain(self.spin.iter().map(|spin| spin.error))
+            .collect()
     }
 
-    let freedom = if is_satisfied(&evaluations, tolerances) {
-        outcome = SolveOutcome::Satisfied;
-        let jacobian = assemble_jacobian(&mates, &evaluations, &free_bodies);
-        Some(report_freedom(&jacobian, &placements, &free_bodies))
-    } else {
-        None
-    };
-    let mates = mates
-        .into_iter()
-        .zip(evaluations)
-        .map(|(mate, evaluation)| {
-            let [(reference_a, body_a), (reference_b, body_b)] = mate.endpoints.ids();
-            let deviations = evaluation.as_ref().map(Evaluation::deviations);
-            MateReport {
-                mate: mate.id,
-                reference_a,
-                reference_b,
-                body_a,
-                body_b,
-                linear_deviation: deviations
-                    .map(|(linear, _)| linear)
-                    .filter(|value| value.is_finite()),
-                angular_deviation: deviations.and_then(|(_, angular)| angular),
-                satisfied: evaluation.is_some_and(|value| value.is_satisfied(tolerances)),
-            }
-        })
-        .collect();
-    Ok(SolveReport {
-        outcome,
-        placements,
-        mates,
-        freedom,
-    })
+    fn squared_cost(&self) -> Option<f64> {
+        let mut cost = 0.0;
+        for evaluation in &self.hard {
+            let residual = evaluation.as_ref()?.rows().residual;
+            cost += dot(residual, residual);
+        }
+        if let Some(spin) = &self.spin {
+            cost += spin.error * spin.error;
+        }
+        cost.is_finite().then_some(cost)
+    }
 }
 
 /// Fix the length scale from the validated authored assembly, before any updates.
@@ -256,17 +434,19 @@ pub(super) fn length_scale(
     scale.min(f64::MAX)
 }
 
-struct ResolvedMate<'a> {
+#[derive(Debug)]
+struct ResolvedMate {
     id: MateId,
-    endpoints: Endpoints<'a>,
+    endpoints: Endpoints,
 }
 
-enum Endpoints<'a> {
-    Concentric(&'a AxisReference, &'a AxisReference),
-    Shoulder(&'a PlaneReference, &'a PointReference, f64),
+#[derive(Clone, Copy, Debug)]
+enum Endpoints {
+    Concentric(AxisReference, AxisReference),
+    Shoulder(PlaneReference, PointReference, f64),
 }
 
-impl Endpoints<'_> {
+impl Endpoints {
     fn ids(&self) -> [(ReferenceId, BodyId); 2] {
         match self {
             Self::Concentric(a, b) => [(a.id, a.body), (b.id, b.body)],
@@ -275,10 +455,10 @@ impl Endpoints<'_> {
     }
 }
 
-fn resolve_mates<'a>(
-    references: &'a BTreeMap<ReferenceId, Reference>,
+fn resolve_mates(
+    references: &BTreeMap<ReferenceId, Reference>,
     mates: &[Mate],
-) -> Result<Vec<ResolvedMate<'a>>, ValidationError> {
+) -> Result<Vec<ResolvedMate>, ValidationError> {
     mates
         .iter()
         .map(|mate| {
@@ -299,7 +479,7 @@ fn resolve_mates<'a>(
                     actual: reference.kind(),
                 };
             let axis = |id| match reference(id)? {
-                Reference::Axis(axis) => Ok(axis),
+                Reference::Axis(axis) => Ok(*axis),
                 other => Err(wrong_kind(other, ReferenceKind::Axis)),
             };
             let endpoints = match mate {
@@ -308,11 +488,11 @@ fn resolve_mates<'a>(
                 }
                 Mate::SignedPointPlaneDistance(mate) => {
                     let plane = match reference(mate.plane)? {
-                        Reference::Plane(plane) => plane,
+                        Reference::Plane(plane) => *plane,
                         other => return Err(wrong_kind(other, ReferenceKind::Plane)),
                     };
                     let point = match reference(mate.point)? {
-                        Reference::Point(point) => point,
+                        Reference::Point(point) => *point,
                         other => return Err(wrong_kind(other, ReferenceKind::Point)),
                     };
                     Endpoints::Shoulder(plane, point, mate.distance)
@@ -368,20 +548,20 @@ impl Evaluation {
 }
 
 fn evaluate_mates(
-    mates: &[ResolvedMate<'_>],
+    mates: &[ResolvedMate],
     placements: &Placements,
     length: f64,
 ) -> Vec<Option<Evaluation>> {
     mates
         .iter()
-        .map(|mate| match mate.endpoints {
+        .map(|mate| match &mate.endpoints {
             Endpoints::Concentric(a, b) => {
                 let pose_a = *placements.get(&a.body)?;
                 let pose_b = *placements.get(&b.body)?;
                 concentric::evaluate((a, pose_a), (b, pose_b), length).map(Evaluation::Concentric)
             }
             Endpoints::Shoulder(a, b, distance) if a.body == b.body => Some(Evaluation::Shoulder(
-                shoulder::evaluate_local(a.origin, a.normal, b.point, distance, length),
+                shoulder::evaluate_local(a.origin, a.normal, b.point, *distance, length),
             )),
             Endpoints::Shoulder(a, b, distance) => {
                 let pose_a = *placements.get(&a.body)?;
@@ -389,7 +569,7 @@ fn evaluate_mates(
                 shoulder::evaluate(
                     (pose_a, a.origin, a.normal),
                     (pose_b, b.point),
-                    distance,
+                    *distance,
                     length,
                 )
                 .map(Evaluation::Shoulder)
@@ -398,25 +578,8 @@ fn evaluate_mates(
         .collect()
 }
 
-fn is_satisfied(evaluations: &[Option<Evaluation>], tolerances: Tolerances) -> bool {
-    evaluations.iter().all(|evaluation| {
-        evaluation
-            .as_ref()
-            .is_some_and(|value| value.is_satisfied(tolerances))
-    })
-}
-
-fn squared_cost(evaluations: &[Option<Evaluation>]) -> Option<f64> {
-    let mut cost = 0.0;
-    for evaluation in evaluations {
-        let residual = evaluation.as_ref()?.rows().residual;
-        cost += dot(residual, residual);
-    }
-    cost.is_finite().then_some(cost)
-}
-
 fn assemble_jacobian(
-    mates: &[ResolvedMate<'_>],
+    mates: &[ResolvedMate],
     evaluations: &[Option<Evaluation>],
     free_bodies: &[BodyId],
 ) -> Vec<Vec<f64>> {
