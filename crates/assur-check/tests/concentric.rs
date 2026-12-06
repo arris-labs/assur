@@ -9,20 +9,14 @@ use assur_check::{CheckError, check};
 #[path = "../../../tests/fixtures/concentric.rs"]
 mod support;
 
-use support::concentric_fixture;
+use support::{concentric_fixture, scale_assembly_lengths};
 
 #[test]
 fn solves_the_displaced_shaft_in_both_unit_systems_regardless_of_record_order() {
     let (authored, _) = concentric_fixture();
     for units_per_metre in [1.0, 1000.0] {
         let mut assembly = authored.clone();
-        for body in &mut assembly.bodies {
-            body.pose.translation = body.pose.translation.map(|value| value * units_per_metre);
-        }
-        for axis in &mut assembly.references {
-            axis.origin = axis.origin.map(|value| value * units_per_metre);
-        }
-        assembly.tolerances.linear *= units_per_metre;
+        scale_assembly_lengths(&mut assembly, units_per_metre);
         let options = SolveOptions::default();
         let solution = solve(&assembly, options).unwrap();
         assert_eq!(solution.outcome, SolveOutcome::Satisfied);

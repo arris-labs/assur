@@ -45,6 +45,21 @@ pub fn concentric_fixture() -> (Assembly, Vec<Candidate>) {
     (assembly, fixture.candidates)
 }
 
+pub fn scale_assembly_lengths(assembly: &mut Assembly, scale: f64) {
+    for body in &mut assembly.bodies {
+        body.pose = scale_pose_lengths(body.pose, scale);
+    }
+    for axis in &mut assembly.references {
+        axis.origin = axis.origin.map(|value| value * scale);
+    }
+    assembly.tolerances.linear *= scale;
+}
+
+pub fn scale_pose_lengths(mut pose: Pose, scale: f64) -> Pose {
+    pose.translation = pose.translation.map(|value| value * scale);
+    pose
+}
+
 #[derive(Deserialize)]
 struct Fixture {
     assembly: AssemblyRecord,

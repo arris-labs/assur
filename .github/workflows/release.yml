@@ -44,8 +44,11 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown, wasm32-wasip1
           components: clippy, rustfmt
+      - uses: bytecodealliance/actions/wasmtime/setup@v1
+        with:
+          version: "50.0.4"
       - uses: astral-sh/setup-uv@v10.1.0
       - name: Check release version and notes
         id: release

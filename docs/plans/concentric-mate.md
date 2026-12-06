@@ -39,7 +39,13 @@ Step 1 records the [pose representation and canonical encoding](../adr/0001-rigi
 and the [independent checker boundary](../adr/0002-independent-checker.md).
 Step 2 extends the pose ADR with the world-frame update and records the
 [concentric residuals, scaling and rank](../adr/0003-concentric-scaling-and-rank.md).
-Step 4 verifies digest parity.
+Step 4 uses one [replay example](../../crates/assur-check/examples/report-parity.rs)
+for native and `wasm32-wasip1`. Its transcript uses the pose bytes from
+ADR 0001 and records diagnostic rows in solver order with exact floating-point
+bits for the deviations and positive zeros. The zero-budget replay adds mate
+101 with reversed endpoints to exercise ordering across different violations.
+Both targets produced matching SHA-256 digests in metres and millimetres
+with Wasmtime 50.0.4. The shared gate now executes the comparison.
 
 ## Steps
 
@@ -63,7 +69,7 @@ Step 4 verifies digest parity.
   poses through the independent checker. Exercise malformed input, a zero
   iteration budget and permutations of the body and reference records in
   `cargo test --locked -p assur-check --test concentric`.
-- [ ] Step 4 **[3]** — Replay the fixture on native and Wasm from the same
+- [x] Step 4 **[3]** — Replay the fixture on native and Wasm from the same
   source. Canonically encode placements and diagnostic order, including
   equivalent rotation inputs and shuffled records. Add
   `tools/check-report-parity.sh` for the executed digest comparison, run it

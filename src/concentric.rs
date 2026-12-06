@@ -249,31 +249,14 @@ fn largest_component<const N: usize>(vector: [f64; N]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixture::concentric_fixture;
+    use crate::fixture::{concentric_fixture, scale_assembly_lengths, scale_pose_lengths};
     use std::f64::consts::PI;
-
-    fn scale_pose(pose: Pose, units_per_metre: f64) -> Pose {
-        Pose {
-            translation: pose.translation.map(|value| value * units_per_metre),
-            ..pose
-        }
-    }
-
-    fn scale_assembly(assembly: &mut Assembly, units_per_metre: f64) {
-        for body in &mut assembly.bodies {
-            body.pose = scale_pose(body.pose, units_per_metre);
-        }
-        for reference in &mut assembly.references {
-            reference.origin = reference.origin.map(|value| value * units_per_metre);
-        }
-        assembly.tolerances.linear *= units_per_metre;
-    }
 
     #[test]
     fn measures_concentric_candidates_and_aligned_rank_in_both_units() {
         for units_per_metre in [1.0, 1000.0] {
             let (mut assembly, candidates) = concentric_fixture();
-            scale_assembly(&mut assembly, units_per_metre);
+            scale_assembly_lengths(&mut assembly, units_per_metre);
             let length = length_scale(&assembly);
             assert!((length / units_per_metre - 29.0_f64.sqrt()).abs() < 1e-14);
             let [a, b] = assembly.references.as_slice() else {
@@ -286,7 +269,7 @@ mod tests {
             assert!(!initial.is_satisfied(assembly.tolerances));
 
             for candidate in candidates {
-                let pose = scale_pose(candidate.shaft_pose.into(), units_per_metre);
+                let pose = scale_pose_lengths(candidate.shaft_pose.into(), units_per_metre);
                 let evaluation = evaluate(fixed, (b, pose), length).unwrap();
                 let linear = evaluation.linear_deviation / units_per_metre;
                 let angular = evaluation.angular_deviation;
@@ -322,7 +305,7 @@ mod tests {
 
         for units_per_metre in [1.0, 1000.0] {
             let (mut assembly, _) = concentric_fixture();
-            scale_assembly(&mut assembly, units_per_metre);
+            scale_assembly_lengths(&mut assembly, units_per_metre);
             let length = length_scale(&assembly);
             let [a, b] = assembly.references.as_slice() else {
                 panic!("expected two axis references");

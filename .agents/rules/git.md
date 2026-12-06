@@ -8,10 +8,13 @@
   retirement and release preparation. For tooling and docs, exercise the
   affected entry points and links.
 - The gate runs Rust formatting, Clippy, workspace tests and doctests, the
-  Wasm core build, and the README example and Python tests against an
-  installed wheel. It needs `uv`, Clippy, rustfmt and the Rust target
-  `wasm32-unknown-unknown`. Set `ASSUR_CHECK_PYTHON=3.10` to test the minimum
-  supported Python.
+  Wasm core build, the [native and Wasm replay](../../tools/check-report-parity.sh)
+  and the README example and Python tests against an installed wheel.
+  It needs `uv`, Clippy, rustfmt and the Rust targets
+  `wasm32-unknown-unknown` and `wasm32-wasip1`. The replay needs
+  [Wasmtime](https://wasmtime.dev/) and `shasum` on PATH to run the WASI
+  executable and compare SHA-256 digests. Set `ASSUR_CHECK_PYTHON=3.10`
+  to test the minimum supported Python.
 - Optional per-clone setup is `git config core.hooksPath .githooks`.
   The commit hook checks staged whitespace and runs Rust formatting
   on the staged tree when Rust files or manifests change. The push hook checks each
