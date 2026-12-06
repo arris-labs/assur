@@ -4,6 +4,15 @@
 
 use std::{error::Error, fmt};
 
+// The batch solver will use this kernel in the next plan step.
+#[cfg(test)]
+mod concentric;
+#[cfg(test)]
+extern crate self as assur;
+#[cfg(test)]
+#[path = "../tests/fixtures/concentric.rs"]
+mod fixture;
+
 mod model;
 
 pub use model::{

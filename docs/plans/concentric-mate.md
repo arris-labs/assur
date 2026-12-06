@@ -37,6 +37,8 @@ encoding, the checker boundary, and residual scaling, tolerances and rank.
 
 Step 1 records the [pose representation and canonical encoding](../adr/0001-rigid-poses.md)
 and the [independent checker boundary](../adr/0002-independent-checker.md).
+Step 2 extends the pose ADR with the world-frame update and records the
+[concentric residuals, scaling and rank](../adr/0003-concentric-scaling-and-rank.md).
 Step 4 verifies digest parity.
 
 ## Steps
@@ -48,7 +50,7 @@ Step 4 verifies digest parity.
   displaced and flipped candidates and check the measured deviations and
   caller IDs in the trace. Run
   `cargo test --locked -p assur-check --test concentric`.
-- [ ] Step 2 **[3]** — Derive the pose update, linear and angular residuals,
+- [x] Step 2 **[3]** — Derive the pose update, linear and angular residuals,
   scaling and rank test against the fixture in metres and millimetres.
   Record the tangent frame and update side, convergence and rank thresholds,
   and behavior near rank loss in the ADRs. Implement the residuals and
@@ -79,10 +81,9 @@ Ground body 10 at the identity with bore reference 11 passing through
 `(5, 0, 2)` along +Z. Shaft 20 starts at `(3, -1, 4)`, rotated 30° about +Y,
 with local axis reference 21 through its origin along +Z. Mate 100 aligns
 the axes in the same sense. Use metres and a variant with all lengths multiplied by 1,000
-and interpreted in millimetres. Angles use radians. The proposed fixture
-bounds are `1e-8 m` (`1e-5 mm`) and `1e-8 rad`. Step 2 records the final
-fixture bounds, finite-difference comparison and rank threshold with their
-numerical evidence.
+and interpreted in millimetres. Angles use radians. The fixture bounds
+are `1e-8 m` (`1e-5 mm`) and `1e-8 rad`. The finite-difference comparison
+and rank threshold are recorded in [ADR 0003](../adr/0003-concentric-scaling-and-rank.md).
 
 | Case | Expected result |
 | --- | --- |
@@ -106,9 +107,3 @@ Use the step commands for focused verification. The final gate is
   [architecture](../ARCHITECTURE.md), [data model](../DATA-MODEL.md)
   and [README](../../README.md). List the ADRs in the [index](../adr/README.md).
 - Record the new API under [Unreleased](../../CHANGELOG.md#unreleased).
-
-## Open questions
-
-- ⚠ OPEN: Tangent update, scale factor and numerical thresholds. The
-  implementer settles these in step 2 using the metres and millimetres
-  fixtures and the analytic versus finite-difference Jacobian comparison.

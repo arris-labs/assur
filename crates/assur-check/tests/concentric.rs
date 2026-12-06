@@ -3,6 +3,7 @@ use std::f64::consts::PI;
 use assur::{Placements, Pose, PoseError, ValidationError};
 use assur_check::{CheckError, check};
 
+#[path = "../../../tests/fixtures/concentric.rs"]
 mod support;
 
 use support::concentric_fixture;

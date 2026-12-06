@@ -7,7 +7,7 @@ description = "Rigid-body assembly constraints for CAD and kinematics"
 license = "MIT OR Apache-2.0"
 documentation = "https://docs.rs/assur"
 readme = "README.md"
-include = ["/src/", "/README.md", "/LICENSE-*", "/pyproject.toml", "/assur.pyi"]
+include = ["/src/", "/tests/fixtures/concentric.*", "/README.md", "/LICENSE-*", "/pyproject.toml", "/assur.pyi"]
 
 [workspace]
 members = ["crates/assur-check"]
@@ -20,4 +20,9 @@ crate-type = ["rlib", "cdylib"]
 python = ["dep:pyo3"]
 
 [dependencies]
+libm = { version = "0.2", default-features = false }
 pyo3 = { version = "0.26", optional = true, default-features = false, features = ["abi3-py310", "macros"] }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

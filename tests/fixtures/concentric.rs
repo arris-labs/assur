@@ -1,7 +1,7 @@
 use assur::{Assembly, AxisReference, Body, ConcentricMate, Pose, Tolerances};
 use serde::Deserialize;
 
-const FIXTURE: &str = include_str!("../../../../tests/fixtures/concentric.json");
+const FIXTURE: &str = include_str!("concentric.json");
 
 pub fn concentric_fixture() -> (Assembly, Vec<Candidate>) {
     let fixture: Fixture = serde_json::from_str(FIXTURE).expect("valid concentric fixture JSON");
