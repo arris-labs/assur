@@ -619,3 +619,96 @@ fn target(assembly: &mut MixedAssembly) -> &mut assur::SignedPointPlaneDistanceM
     };
     mate
 }
+
+#[test]
+fn attributes_shoulder_duplicates_and_proven_conflicts() {
+    for scale in [1.0, 1000.0] {
+        let (mut assembly, _) = shoulder_fixture();
+        scale_mixed_assembly_lengths(&mut assembly, scale);
+        let mut extra = *target(&mut assembly);
+        extra.id = 102;
+        extra.distance = -0.0;
+        assembly.mates.push(Mate::SignedPointPlaneDistance(extra));
+        let solved = solve_mixed(&assembly, SolveOptions::default()).unwrap();
+        assert_eq!(solved.outcome, SolveOutcome::Satisfied);
+        assert_eq!(solved.redundant_mates, [(102, 101)].into());
+        let freedom = solved.freedom.as_ref().unwrap();
+        assert_eq!((freedom.rank, freedom.mechanism_dof), (5, 1));
+        assert_eq!(freedom.body_dof, [(10, 0), (20, 1)].into());
+        assert!(
+            check_mixed(&assembly, &solved.placements)
+                .unwrap()
+                .is_satisfied()
+        );
+        assembly.mates.reverse();
+        assert_eq!(
+            solve_mixed(&assembly, SolveOptions::default()).unwrap(),
+            solved
+        );
+        assembly.mates.remove(0);
+
+        extra.id = 103;
+        extra.distance = scale;
+        assembly.mates.push(Mate::SignedPointPlaneDistance(extra));
+        let conflict = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+        assert_eq!(conflict.outcome, SolveOutcome::Conflict([101, 103]));
+        assert_eq!(conflict.placements, authored_placements(&assembly));
+        assert!(conflict.freedom.is_none());
+        assert!(conflict.redundant_mates.is_empty());
+        for (remove, seat) in [(103, 2.0), (101, 3.0)] {
+            let mut reduced = assembly.clone();
+            reduced.mates.retain(|mate| mate.id() != remove);
+            let report = solve_mixed(&reduced, SolveOptions::default()).unwrap();
+            assert_eq!(report.outcome, SolveOutcome::Satisfied);
+            assert!(
+                (report.placements[&20].translation[2] - seat * scale).abs()
+                    <= assembly.tolerances.linear
+            );
+            assert!(
+                check_mixed(&reduced, &report.placements)
+                    .unwrap()
+                    .is_satisfied()
+            );
+        }
+
+        extra.id = 104;
+        extra.distance = -scale;
+        assembly.mates.push(Mate::SignedPointPlaneDistance(extra));
+        assembly.mates.reverse();
+        assert_eq!(
+            solve_mixed(&assembly, ZERO_BUDGET).unwrap().outcome,
+            conflict.outcome
+        );
+        assembly.mates.push(Mate::SignedPointPlaneDistance(extra));
+        assert!(solve_mixed(&assembly, ZERO_BUDGET).is_err());
+    }
+}
+
+#[test]
+fn only_certifies_separated_shoulder_bands() {
+    let (mut assembly, _) = shoulder_fixture();
+    assembly.tolerances.linear = 0.125;
+    let mut extra = *target(&mut assembly);
+    extra.id = 103;
+    for distance in [0.0, 0.125, 0.25, 1.0, f64::MAX] {
+        extra.distance = distance;
+        assembly.mates.push(Mate::SignedPointPlaneDistance(extra));
+        let expected = if distance > 0.25 {
+            SolveOutcome::Conflict([101, 103])
+        } else {
+            SolveOutcome::Inconclusive(InconclusiveReason::IterationLimit)
+        };
+        assert_eq!(
+            solve_mixed(&assembly, ZERO_BUDGET).unwrap().outcome,
+            expected
+        );
+        assembly.mates.pop();
+    }
+    assembly.tolerances.linear = f64::MAX;
+    extra.distance = f64::MAX;
+    assembly.mates.push(Mate::SignedPointPlaneDistance(extra));
+    assert!(!matches!(
+        solve_mixed(&assembly, ZERO_BUDGET).unwrap().outcome,
+        SolveOutcome::Conflict(_)
+    ));
+}

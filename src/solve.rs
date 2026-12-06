@@ -33,6 +33,8 @@ impl Default for SolveOptions {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SolveOutcome {
     Satisfied,
+    /// A pair of mates with incompatible acceptance bands, in ascending ID order.
+    Conflict([MateId; 2]),
     Inconclusive(InconclusiveReason),
 }
 
@@ -54,6 +56,8 @@ pub struct SolveReport {
     pub mates: Vec<MateReport>,
     /// Local equality freedom, available at a satisfied pose.
     pub freedom: Option<FreedomReport>,
+    /// Duplicate shoulder mate IDs mapped to the first identical mate.
+    pub redundant_mates: BTreeMap<MateId, MateId>,
 }
 
 #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
@@ -137,6 +141,16 @@ fn solve_batch(
     let solver = Solver::new(bodies, references, mates, tolerances)?;
     let placements = initial_placements(bodies);
     let evaluations = solver.evaluate_hard(&placements);
+    let shoulders = solver.shoulder_groups();
+    if let Some(pair) = shoulder_conflict(&shoulders, tolerances.linear) {
+        return Ok(SolveReport {
+            outcome: SolveOutcome::Conflict(pair),
+            placements,
+            mates: solver.mate_reports(&evaluations.hard),
+            freedom: None,
+            redundant_mates: BTreeMap::new(),
+        });
+    }
     let result = solver.iterate(placements, evaluations, None, options);
     let (outcome, freedom) = match result.outcome {
         Ok(freedom) => (SolveOutcome::Satisfied, Some(freedom)),
@@ -147,7 +161,65 @@ fn solve_batch(
         placements: result.placements,
         mates: solver.mate_reports(&result.evaluations.hard),
         freedom,
+        redundant_mates: if outcome == SolveOutcome::Satisfied {
+            redundant_shoulders(&shoulders)
+        } else {
+            BTreeMap::new()
+        },
     })
+}
+
+type ShoulderGroups = BTreeMap<(ReferenceId, ReferenceId), Vec<(MateId, f64)>>;
+
+fn shoulder_conflict(groups: &ShoulderGroups, tolerance: f64) -> Option<[MateId; 2]> {
+    // Widen for rounding in the measured deviation, including subnormal
+    // rounding in the power-of-two overflow recovery calculation.
+    let recovery_margin = 32.0 * f64::from_bits(1);
+    let next_up = |positive: f64| {
+        if positive.is_finite() {
+            f64::from_bits(positive.to_bits() + 1)
+        } else {
+            positive
+        }
+    };
+    let bound = 2.0 * next_up(next_up(tolerance) + recovery_margin);
+    if !bound.is_finite() {
+        return None;
+    }
+    let separated = |a: f64, b: f64| (a - b).abs() > bound;
+    groups
+        .values()
+        .filter_map(|mates| {
+            let (min, max) = mates.iter().fold(
+                (f64::INFINITY, f64::NEG_INFINITY),
+                |(min, max), &(_, target)| (min.min(target), max.max(target)),
+            );
+            // If a target has any incompatible partner, a group extremum
+            // is incompatible. The first such target's partners follow it.
+            let index = mates
+                .iter()
+                .position(|&(_, target)| separated(target, min) || separated(target, max))?;
+            let (first, target) = mates[index];
+            mates[index + 1..]
+                .iter()
+                .find_map(|&(second, other)| separated(target, other).then_some([first, second]))
+        })
+        .min()
+}
+
+fn redundant_shoulders(groups: &ShoulderGroups) -> BTreeMap<MateId, MateId> {
+    let mut redundant = BTreeMap::new();
+    for mates in groups.values() {
+        let mut originals = BTreeMap::new();
+        for &(id, target) in mates {
+            let key = if target == 0.0 { 0 } else { target.to_bits() };
+            let original = *originals.entry(key).or_insert(id);
+            if id != original {
+                redundant.insert(id, original);
+            }
+        }
+    }
+    redundant
 }
 
 fn initial_placements(bodies: &[Body]) -> Placements {
@@ -199,6 +271,19 @@ impl Solver {
             length,
             tolerances,
         })
+    }
+
+    fn shoulder_groups(&self) -> ShoulderGroups {
+        let mut groups = ShoulderGroups::new();
+        for mate in &self.mates {
+            if let Endpoints::Shoulder(plane, point, target) = &mate.endpoints {
+                groups
+                    .entry((plane.id, point.id))
+                    .or_default()
+                    .push((mate.id, *target));
+            }
+        }
+        groups
     }
 
     fn evaluate_hard(&self, placements: &Placements) -> Evaluations {

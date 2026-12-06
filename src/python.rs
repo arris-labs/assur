@@ -322,6 +322,7 @@ impl PyShaftSpinSession {
 #[derive(Clone, Copy, PartialEq)]
 enum PySolveOutcome {
     Satisfied,
+    Conflict,
     Inconclusive,
 }
 
@@ -329,6 +330,8 @@ enum PySolveOutcome {
 struct PySolveReport {
     outcome: PySolveOutcome,
     reason: Option<InconclusiveReason>,
+    conflict_mates: Option<(MateId, MateId)>,
+    redundant_mates: std::collections::BTreeMap<MateId, MateId>,
     placements: Placements,
     mates: Vec<MateReport>,
     freedom: Option<FreedomReport>,
@@ -522,13 +525,20 @@ fn solve_report(
         Ok(report) => report,
         Err(error) => return Err(validation_error(py, error)?),
     };
-    let (outcome, reason) = match report.outcome {
-        crate::SolveOutcome::Satisfied => (PySolveOutcome::Satisfied, None),
-        crate::SolveOutcome::Inconclusive(reason) => (PySolveOutcome::Inconclusive, Some(reason)),
+    let (outcome, reason, conflict_mates) = match report.outcome {
+        crate::SolveOutcome::Satisfied => (PySolveOutcome::Satisfied, None, None),
+        crate::SolveOutcome::Conflict([first, second]) => {
+            (PySolveOutcome::Conflict, None, Some((first, second)))
+        }
+        crate::SolveOutcome::Inconclusive(reason) => {
+            (PySolveOutcome::Inconclusive, Some(reason), None)
+        }
     };
     Ok(PySolveReport {
         outcome,
         reason,
+        conflict_mates,
+        redundant_mates: report.redundant_mates,
         placements: report.placements,
         mates: report.mates,
         freedom: report.freedom,

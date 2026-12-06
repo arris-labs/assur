@@ -350,6 +350,7 @@ fn canonical_report(report: &SolveReport) -> String {
     let mut output = String::new();
     let outcome = match report.outcome {
         SolveOutcome::Satisfied => "satisfied",
+        SolveOutcome::Conflict(_) => "conflict",
         SolveOutcome::Inconclusive(InconclusiveReason::IterationLimit) => "iteration-limit",
         SolveOutcome::Inconclusive(InconclusiveReason::Stalled) => "stalled",
     };
