@@ -1,11 +1,11 @@
+use crate::geometry::{
+    TANGENT_DIMENSION, Tangent, add, cross, norm, rotate, scaled_difference, subtract, unit,
+};
 use crate::{Assembly, AxisReference, Pose, Tolerances};
-use std::array::from_fn;
 
-pub(super) const TANGENT_DIMENSION: usize = 6;
 const RANK_RELATIVE_THRESHOLD: f64 = 1e-10;
 const BASIS: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-pub(super) type Tangent = [f64; TANGENT_DIMENSION];
 pub(super) type JacobianBlock = [Tangent; TANGENT_DIMENSION];
 
 pub(super) struct Evaluation {
@@ -39,20 +39,6 @@ pub(super) fn length_scale(assembly: &Assembly) -> f64 {
     scale.min(f64::MAX)
 }
 
-/// Apply a scaled translation and a left rotation about the body origin.
-pub(super) fn apply_increment(pose: Pose, increment: Tangent, length: f64) -> Option<Pose> {
-    let [ux, uy, uz, wx, wy, wz] = increment;
-    let delta = unit([1.0, 0.5 * wx, 0.5 * wy, 0.5 * wz]);
-    let rotation = unit(quaternion_product(delta, pose.rotation));
-    let translation = add(pose.translation, [ux, uy, uz].map(|value| length * value));
-    let updated = Pose {
-        rotation,
-        translation,
-    };
-    updated.validate().ok()?;
-    Some(updated)
-}
-
 /// Evaluate both endpoint blocks before assembly into free-body columns.
 pub(super) fn evaluate(
     a: (&AxisReference, Pose),
@@ -63,14 +49,7 @@ pub(super) fn evaluate(
     let (reference_b, pose_b) = b;
     let a = world_axis(reference_a, pose_a, length);
     let b = world_axis(reference_b, pose_b, length);
-    let translation_difference = from_fn(|i| {
-        let difference = pose_b.translation[i] - pose_a.translation[i];
-        if difference.is_finite() {
-            difference / length
-        } else {
-            pose_b.translation[i] / length - pose_a.translation[i] / length
-        }
-    });
+    let translation_difference = scaled_difference(pose_b.translation, pose_a.translation, length);
     let separation = add(translation_difference, subtract(b.offset, a.offset));
     let linear = cross(separation, a.direction);
     let angular = subtract(b.direction, a.direction);
@@ -191,65 +170,11 @@ fn world_axis(axis: &AxisReference, pose: Pose, length: f64) -> WorldAxis {
     }
 }
 
-fn quaternion_product([aw, ax, ay, az]: [f64; 4], [bw, bx, by, bz]: [f64; 4]) -> [f64; 4] {
-    let a = [ax, ay, az];
-    let b = [bx, by, bz];
-    let product = cross(a, b);
-    let [x, y, z] = from_fn(|i| (aw * b[i] + bw * a[i]) + product[i]);
-    [aw * bw - dot(a, b), x, y, z]
-}
-
-fn rotate([w, x, y, z]: [f64; 4], vector: [f64; 3]) -> [f64; 3] {
-    let quaternion_vector = [x, y, z];
-    let twice_cross = cross(quaternion_vector, vector).map(|value| 2.0 * value);
-    let double_cross = cross(quaternion_vector, twice_cross);
-    from_fn(|i| vector[i] + (w * twice_cross[i] + double_cross[i]))
-}
-
-fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    from_fn(|i| a[i] + b[i])
-}
-
-fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    from_fn(|i| a[i] - b[i])
-}
-
-fn dot([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> f64 {
-    ax * bx + ay * by + az * bz
-}
-
-fn cross([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> [f64; 3] {
-    [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx]
-}
-
-fn norm(vector: [f64; 3]) -> f64 {
-    let largest = largest_component(vector);
-    if largest == 0.0 || !largest.is_finite() {
-        return largest;
-    }
-    let scaled = vector.map(|value| value / largest);
-    largest * dot(scaled, scaled).sqrt()
-}
-
-fn unit<const N: usize>(vector: [f64; N]) -> [f64; N] {
-    let largest = largest_component(vector);
-    let scaled = vector.map(|value| value / largest);
-    let norm = scaled
-        .into_iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
-    scaled.map(|value| value / norm)
-}
-
-fn largest_component<const N: usize>(vector: [f64; N]) -> f64 {
-    vector.into_iter().map(f64::abs).fold(0.0, f64::max)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::fixture::{concentric_fixture, scale_assembly_lengths, scale_pose_lengths};
+    use crate::geometry::apply_increment;
     use std::f64::consts::PI;
 
     #[test]

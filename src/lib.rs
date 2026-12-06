@@ -11,7 +11,10 @@ extern crate self as assur;
 #[path = "../tests/fixtures/concentric.rs"]
 mod fixture;
 
+mod geometry;
 mod model;
+#[cfg(test)]
+mod shoulder;
 mod solve;
 
 pub use model::{

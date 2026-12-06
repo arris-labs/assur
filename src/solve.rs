@@ -1,7 +1,5 @@
-use crate::concentric::{
-    Evaluation, TANGENT_DIMENSION, apply_increment, evaluate, jacobian_scale, length_scale,
-    numerical_rank,
-};
+use crate::concentric::{Evaluation, evaluate, jacobian_scale, length_scale, numerical_rank};
+use crate::geometry::{TANGENT_DIMENSION, apply_increment};
 use crate::{
     Assembly, AxisReference, BodyId, MateId, Placements, ReferenceId, Tolerances, ValidationError,
 };
