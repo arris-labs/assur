@@ -29,15 +29,7 @@ impl Pose {
         if !self.translation.into_iter().all(f64::is_finite) {
             return Err(PoseError::NonFiniteTranslation);
         }
-        if !self.rotation.into_iter().all(f64::is_finite) {
-            return Err(PoseError::NonFiniteRotation);
-        }
-        let [w, x, y, z] = self.rotation;
-        let squared_norm = w * w + x * x + y * y + z * z;
-        if (squared_norm - 1.0).abs() > 1e-12 {
-            return Err(PoseError::NonUnitRotation);
-        }
-        Ok(())
+        validate_rotation(self.rotation)
     }
 
     /// Encode a valid pose as seven little-endian `f64`s, translation first.
@@ -68,6 +60,18 @@ impl Pose {
         }
         Ok(bytes)
     }
+}
+
+fn validate_rotation(rotation: [f64; 4]) -> Result<(), PoseError> {
+    if !rotation.into_iter().all(f64::is_finite) {
+        return Err(PoseError::NonFiniteRotation);
+    }
+    let [w, x, y, z] = rotation;
+    let squared_norm = w * w + x * x + y * y + z * z;
+    if (squared_norm - 1.0).abs() > 1e-12 {
+        return Err(PoseError::NonUnitRotation);
+    }
+    Ok(())
 }
 
 #[cfg_attr(feature = "python", pyo3::pyclass(eq, frozen, module = "assur"))]
@@ -129,12 +133,25 @@ pub struct PlaneReference {
     pub normal: [f64; 3],
 }
 
+/// An oriented attachment in its owning body's coordinate frame.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameReference {
+    pub id: ReferenceId,
+    pub body: BodyId,
+    pub origin: [f64; 3],
+    /// Local unit quaternion in scalar-first `[w, x, y, z]` order.
+    /// Local frame +X defines slider travel and +Z fixes its twist.
+    pub rotation: [f64; 4],
+}
+
 #[cfg_attr(feature = "python", derive(pyo3::FromPyObject, pyo3::IntoPyObject))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reference {
     Axis(AxisReference),
     Plane(PlaneReference),
     Point(PointReference),
+    Frame(FrameReference),
 }
 
 impl Reference {
@@ -143,6 +160,7 @@ impl Reference {
             Self::Axis(axis) => axis.id,
             Self::Plane(plane) => plane.id,
             Self::Point(point) => point.id,
+            Self::Frame(frame) => frame.id,
         }
     }
 
@@ -151,6 +169,7 @@ impl Reference {
             Self::Axis(axis) => axis.body,
             Self::Plane(plane) => plane.body,
             Self::Point(point) => point.body,
+            Self::Frame(frame) => frame.body,
         }
     }
 
@@ -159,6 +178,7 @@ impl Reference {
             Self::Axis(_) => ReferenceKind::Axis,
             Self::Plane(_) => ReferenceKind::Plane,
             Self::Point(_) => ReferenceKind::Point,
+            Self::Frame(_) => ReferenceKind::Frame,
         }
     }
 
@@ -196,6 +216,14 @@ impl Reference {
                     });
                 }
             }
+            Self::Frame(frame) => {
+                let reference = frame.id;
+                if !frame.origin.into_iter().all(f64::is_finite) {
+                    return Err(NonFiniteFrameOrigin { reference });
+                }
+                validate_rotation(frame.rotation)
+                    .map_err(|error| InvalidFrameRotation { reference, error })?;
+            }
         }
         Ok(())
     }
@@ -206,6 +234,7 @@ pub enum ReferenceKind {
     Axis,
     Plane,
     Point,
+    Frame,
 }
 
 impl fmt::Display for ReferenceKind {
@@ -214,6 +243,7 @@ impl fmt::Display for ReferenceKind {
             Self::Axis => "axis",
             Self::Plane => "plane",
             Self::Point => "point",
+            Self::Frame => "frame",
         })
     }
 }
@@ -238,11 +268,31 @@ pub struct SignedPointPlaneDistanceMate {
     pub distance: f64,
 }
 
+/// Join two axis origins with same-sense directions, permitting rotation about the axis.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RevoluteMate {
+    pub id: MateId,
+    pub reference_a: ReferenceId,
+    pub reference_b: ReferenceId,
+}
+
+/// Align two frames, permitting their origins to separate along frame A's +X axis.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SliderMate {
+    pub id: MateId,
+    pub reference_a: ReferenceId,
+    pub reference_b: ReferenceId,
+}
+
 #[cfg_attr(feature = "python", derive(pyo3::FromPyObject, pyo3::IntoPyObject))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mate {
     Concentric(ConcentricMate),
     SignedPointPlaneDistance(SignedPointPlaneDistanceMate),
+    Revolute(RevoluteMate),
+    Slider(SliderMate),
 }
 
 impl Mate {
@@ -250,6 +300,8 @@ impl Mate {
         match self {
             Self::Concentric(mate) => mate.id,
             Self::SignedPointPlaneDistance(mate) => mate.id,
+            Self::Revolute(mate) => mate.id,
+            Self::Slider(mate) => mate.id,
         }
     }
 
@@ -258,6 +310,8 @@ impl Mate {
         match self {
             Self::Concentric(mate) => [(mate.reference_a, Axis), (mate.reference_b, Axis)],
             Self::SignedPointPlaneDistance(mate) => [(mate.plane, Plane), (mate.point, Point)],
+            Self::Revolute(mate) => [(mate.reference_a, Axis), (mate.reference_b, Axis)],
+            Self::Slider(mate) => [(mate.reference_a, Frame), (mate.reference_b, Frame)],
         }
     }
 }
@@ -423,6 +477,13 @@ pub enum ValidationError {
     ZeroPlaneNormal {
         reference: ReferenceId,
     },
+    NonFiniteFrameOrigin {
+        reference: ReferenceId,
+    },
+    InvalidFrameRotation {
+        reference: ReferenceId,
+        error: PoseError,
+    },
     NonFiniteDistance {
         mate: MateId,
     },
@@ -496,6 +557,16 @@ impl fmt::Display for ValidationError {
                     "plane normal for reference {reference} must be nonzero"
                 )
             }
+            Self::NonFiniteFrameOrigin { reference } => write!(
+                formatter,
+                "frame origin for reference {reference} must be finite"
+            ),
+            Self::InvalidFrameRotation { reference, error } => {
+                write!(
+                    formatter,
+                    "invalid frame rotation for reference {reference}: {error}"
+                )
+            }
             Self::NonFiniteDistance { mate } => {
                 write!(formatter, "distance for mate {mate} must be finite")
             }
@@ -519,7 +590,9 @@ impl fmt::Display for ValidationError {
 impl Error for ValidationError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::InvalidPose { error, .. } => Some(error),
+            Self::InvalidPose { error, .. } | Self::InvalidFrameRotation { error, .. } => {
+                Some(error)
+            }
             _ => None,
         }
     }

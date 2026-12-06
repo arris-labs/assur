@@ -108,7 +108,7 @@ open Cycle 2 integration criterion. [Charter](../../SEED.md#cycle-2--drive-a-clo
   record shapes. Run `cargo test --locked -p assur --lib slider_crank`.
   Include any test fixture referenced from the root crate in its
   [package include list](../../Cargo.toml).
-- [ ] Step 2 **[2]** — Record joint semantics in
+- [x] Step 2 **[2]** — Record joint semantics in
   `docs/adr/0008-revolute-and-slider-joints.md` and index it. Wire the
   settled Rust reference and mate records through [validation](../../src/model.rs),
   endpoint resolution, the tested joint rows and `solve_mixed` in the
@@ -261,6 +261,22 @@ Step 5 must establish the bounds from authored geometry and test them
 against the solved two-sided replay. Failure to establish the bounds
 within the trial budget remains a numerical rejection.
 
+## Step 2 evidence
+
+The maintainer approved the Step 1 joint and session record shapes.
+[ADR 0008](../adr/0008-revolute-and-slider-joints.md) records the joint
+contract. Step 5 records the session contract.
+
+The Rust batch entry point reports the authored and analytic poses
+as satisfied without trials and gives hard rank 17 at the two regular
+samples and both folds. It converges from a small translation and tilt
+on all three moving bodies. The checks cover metre and millimetre
+assemblies, ID ordering, malformed joint data and the distinction
+between a revolute axial gap and slider twist. The workspace tests
+also verify existing shoulder attribution. The checker returns a
+typed unsupported-mate error for the new joint kinds until Step 3
+adds its independent measurements.
+
 ## Acceptance
 
 The shared fixture uses metres and radians. In the millimetre replay,
@@ -345,9 +361,6 @@ cargo +1.85.0 test --locked --workspace --all-features
 
 ## Open questions
 
-- ⚠ OPEN: The maintainer confirms the Step 1 record shapes before
-  freezing the public surface. Record the joint decisions in Step 2
-  and the session contract in the Step 5 ADR.
 - ⚠ OPEN: The maintainer settles the Step 1 interval guard and its
   margin against the solved replay in Step 5. Document which conditions
   demonstrate singularity or ambiguity and which remain numerical

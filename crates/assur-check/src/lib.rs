@@ -88,6 +88,7 @@ pub enum CheckError {
     UnknownPlacement { body: BodyId },
     InvalidPlacement { body: BodyId, error: PoseError },
     NonFiniteMeasurement { mate: MateId },
+    UnsupportedMate { mate: MateId },
 }
 
 impl fmt::Display for CheckError {
@@ -106,6 +107,9 @@ impl fmt::Display for CheckError {
             ),
             Self::NonFiniteMeasurement { mate } => {
                 write!(formatter, "measurement for mate {mate} is out of range")
+            }
+            Self::UnsupportedMate { mate } => {
+                write!(formatter, "checker does not support mate {mate}")
             }
         }
     }
@@ -230,6 +234,9 @@ pub fn check_mixed(
                     angular_deviation: None,
                     satisfied: linear_deviation.abs() <= assembly.tolerances.linear,
                 }
+            }
+            Mate::Revolute(_) | Mate::Slider(_) => {
+                return Err(CheckError::UnsupportedMate { mate: mate.id() });
             }
         };
         measurements.push(measurement);

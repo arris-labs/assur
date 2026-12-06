@@ -1,10 +1,11 @@
 use crate::concentric;
 use crate::geometry::{TANGENT_DIMENSION, Tangent, apply_increment, norm, subtract};
 use crate::{
-    Assembly, AxisReference, Body, BodyId, Mate, MateId, MixedAssembly, Placements, PlaneReference,
-    PointReference, Reference, ReferenceId, ReferenceKind, Tolerances, ValidationError,
+    Assembly, AxisReference, Body, BodyId, FrameReference, Mate, MateId, MixedAssembly, Placements,
+    PlaneReference, PointReference, Reference, ReferenceId, ReferenceKind, Tolerances,
+    ValidationError,
 };
-use crate::{shoulder, spin};
+use crate::{joint, shoulder, spin};
 use std::collections::BTreeMap;
 
 mod freedom;
@@ -79,10 +80,12 @@ pub struct MateReport {
     pub body_b: BodyId,
     /// Distance from axis B's origin to axis A's line for concentric mates.
     /// Signed point-to-plane distance minus the target for point-to-plane mates.
-    /// Both values are in assembly units.
+    /// Origin separation for revolutes and lateral separation from frame A's
+    /// +X axis for sliders. All values are in assembly units.
     /// Absent if evaluation failed or the value is out of floating-point range.
     pub linear_deviation: Option<f64>,
-    /// Angle between the directed axes, in radians.
+    /// Angle between directed axes for concentric mates and revolutes, or the
+    /// relative orientation angle for sliders, in radians.
     /// Absent for point-to-plane mates or if evaluation failed.
     pub angular_deviation: Option<f64>,
     pub satisfied: bool,
@@ -107,9 +110,8 @@ pub fn solve(assembly: &Assembly, options: SolveOptions) -> Result<SolveReport, 
     )
 }
 
-/// Solve an assembly of concentric and signed point-to-plane mates.
+/// Solve an assembly of concentric, signed point-to-plane, revolute and slider mates.
 ///
-/// The returned placement map can be passed to the independent mixed checker.
 /// A zero trial budget measures the authored poses and returns them directly.
 ///
 /// # Errors
@@ -511,6 +513,7 @@ pub(super) fn length_scale(
             Reference::Axis(axis) => axis.origin,
             Reference::Plane(plane) => plane.origin,
             Reference::Point(point) => point.point,
+            Reference::Frame(frame) => frame.origin,
         };
         scale = scale.max(norm(coordinates));
     }
@@ -532,13 +535,16 @@ struct ResolvedMate {
 enum Endpoints {
     Concentric(AxisReference, AxisReference),
     Shoulder(PlaneReference, PointReference, f64),
+    Revolute(AxisReference, AxisReference),
+    Slider(FrameReference, FrameReference),
 }
 
 impl Endpoints {
     fn ids(&self) -> [(ReferenceId, BodyId); 2] {
         match self {
-            Self::Concentric(a, b) => [(a.id, a.body), (b.id, b.body)],
+            Self::Concentric(a, b) | Self::Revolute(a, b) => [(a.id, a.body), (b.id, b.body)],
             Self::Shoulder(a, b, _) => [(a.id, a.body), (b.id, b.body)],
+            Self::Slider(a, b) => [(a.id, a.body), (b.id, b.body)],
         }
     }
 }
@@ -570,6 +576,10 @@ fn resolve_mates(
                 Reference::Axis(axis) => Ok(*axis),
                 other => Err(wrong_kind(other, ReferenceKind::Axis)),
             };
+            let frame = |id| match reference(id)? {
+                Reference::Frame(frame) => Ok(*frame),
+                other => Err(wrong_kind(other, ReferenceKind::Frame)),
+            };
             let endpoints = match mate {
                 Mate::Concentric(mate) => {
                     Endpoints::Concentric(axis(mate.reference_a)?, axis(mate.reference_b)?)
@@ -585,6 +595,12 @@ fn resolve_mates(
                     };
                     Endpoints::Shoulder(plane, point, mate.distance)
                 }
+                Mate::Revolute(mate) => {
+                    Endpoints::Revolute(axis(mate.reference_a)?, axis(mate.reference_b)?)
+                }
+                Mate::Slider(mate) => {
+                    Endpoints::Slider(frame(mate.reference_a)?, frame(mate.reference_b)?)
+                }
             };
             Ok(ResolvedMate { id, endpoints })
         })
@@ -596,11 +612,22 @@ fn resolve_mates(
 enum Evaluation {
     Concentric(concentric::Evaluation),
     Shoulder(shoulder::Evaluation),
+    Revolute(joint::Evaluation<6>),
+    Slider(joint::Evaluation<9>),
 }
 
 struct Rows<'a> {
     residual: &'a [f64],
     jacobians: [&'a [Tangent]; 2],
+}
+
+impl<'a, const N: usize> From<&'a joint::Evaluation<N>> for Rows<'a> {
+    fn from(value: &'a joint::Evaluation<N>) -> Self {
+        Self {
+            residual: &value.residual,
+            jacobians: [&value.jacobians[0], &value.jacobians[1]],
+        }
+    }
 }
 
 impl Evaluation {
@@ -617,6 +644,8 @@ impl Evaluation {
                     std::slice::from_ref(&value.jacobian_b),
                 ],
             },
+            Self::Revolute(value) => value.into(),
+            Self::Slider(value) => value.into(),
         }
     }
 
@@ -624,6 +653,8 @@ impl Evaluation {
         match self {
             Self::Concentric(value) => (value.linear_deviation, Some(value.angular_deviation)),
             Self::Shoulder(value) => (value.linear_deviation, None),
+            Self::Revolute(value) => (value.linear_deviation, Some(value.angular_deviation)),
+            Self::Slider(value) => (value.linear_deviation, Some(value.angular_deviation)),
         }
     }
 
@@ -631,6 +662,8 @@ impl Evaluation {
         match self {
             Self::Concentric(value) => value.is_satisfied(tolerances),
             Self::Shoulder(value) => value.linear_deviation.abs() <= tolerances.linear,
+            Self::Revolute(value) => value.is_satisfied(tolerances),
+            Self::Slider(value) => value.is_satisfied(tolerances),
         }
     }
 }
@@ -661,6 +694,16 @@ fn evaluate_mates(
                     length,
                 )
                 .map(Evaluation::Shoulder)
+            }
+            Endpoints::Revolute(a, b) => {
+                let pose_a = *placements.get(&a.body)?;
+                let pose_b = *placements.get(&b.body)?;
+                joint::revolute((a, pose_a), (b, pose_b), length).map(Evaluation::Revolute)
+            }
+            Endpoints::Slider(a, b) => {
+                let pose_a = *placements.get(&a.body)?;
+                let pose_b = *placements.get(&b.body)?;
+                joint::slider((a, pose_a), (b, pose_b), length).map(Evaluation::Slider)
             }
         })
         .collect()
@@ -768,7 +811,18 @@ fn trial_placements(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SignedPointPlaneDistanceMate;
+    use crate::{Pose, SignedPointPlaneDistanceMate};
+
+    #[test]
+    fn slider_frame_origin_contributes_to_length_scale() {
+        let frame = Reference::Frame(FrameReference {
+            id: 12,
+            body: 10,
+            origin: [0.0, 3.0, 4.0],
+            rotation: Pose::IDENTITY.rotation,
+        });
+        assert_eq!(length_scale(&[], [frame], [], 1.0), 5.0);
+    }
 
     #[test]
     fn shoulder_geometry_and_signed_target_contribute_to_length_scale() {

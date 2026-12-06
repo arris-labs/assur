@@ -372,6 +372,16 @@ fn validation_error(py: Python<'_>, error: AssemblyValidationError) -> PyResult<
             ("nonfinite_plane_normal", None, Some(reference), None, None)
         }
         ZeroPlaneNormal { reference } => ("zero_plane_normal", None, Some(reference), None, None),
+        NonFiniteFrameOrigin { reference } => {
+            ("nonfinite_frame_origin", None, Some(reference), None, None)
+        }
+        InvalidFrameRotation { reference, error } => (
+            "invalid_frame_rotation",
+            None,
+            Some(reference),
+            None,
+            Some(error),
+        ),
         NonFiniteDistance { mate } => ("nonfinite_distance", None, None, Some(mate), None),
         WrongReferenceKind {
             mate, reference, ..

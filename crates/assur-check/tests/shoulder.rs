@@ -135,7 +135,7 @@ fn applies_each_mates_inclusive_tolerances() {
             match reference {
                 Reference::Axis(axis) => axis.origin = [0.0; 3],
                 Reference::Plane(plane) => plane.origin = [0.0; 3],
-                Reference::Point(_) => {}
+                Reference::Point(_) | Reference::Frame(_) => {}
             }
         }
         scale_mixed_assembly_lengths(&mut assembly, scale);

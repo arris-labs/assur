@@ -63,6 +63,7 @@ pub fn scale_mixed_assembly_lengths(assembly: &mut MixedAssembly, scale: f64) {
             Reference::Axis(axis) => &mut axis.origin,
             Reference::Plane(plane) => &mut plane.origin,
             Reference::Point(point) => &mut point.point,
+            Reference::Frame(frame) => &mut frame.origin,
         };
         *coordinates = coordinates.map(|value| value * scale);
     }

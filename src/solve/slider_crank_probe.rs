@@ -1,12 +1,273 @@
-use super::slider_crank_fixture::{FrameAttachment, SliderCrankFixture, slider_crank_fixture};
+use super::slider_crank_fixture::{SliderCrankFixture, slider_crank_fixture};
 use super::{dot, length_scale};
 use crate::concentric::{eliminate_jacobian, jacobian_scale, numerical_rank};
 use crate::geometry::{TANGENT_DIMENSION, Tangent, apply_increment, norm, subtract};
-use crate::{AxisReference, BodyId, Placements, Pose, Reference, joint, shoulder, spin};
+use crate::{
+    AxisReference, BodyId, FrameReference, InconclusiveReason, Mate, MixedAssembly, Placements,
+    Pose, PoseError, Reference, ReferenceKind, SliderMate, SolveOptions, SolveOutcome,
+    ValidationError, joint, shoulder, solve_mixed, spin,
+};
 use std::array::from_fn;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 const COLUMNS: usize = 3 * TANGENT_DIMENSION;
+
+#[test]
+fn slider_crank_batch_reports_analytic_poses_without_trials() {
+    let zero_budget = SolveOptions { max_iterations: 0 };
+    for units in [1.0, 1000.0] {
+        let fixture = slider_crank_fixture(units);
+        let mut assembly = fixture.assembly();
+        let authored = solve_mixed(&assembly, zero_budget).unwrap();
+        assert_eq!(authored.placements, fixture.analytic_placements(0.0));
+
+        for angle in [0.0, -FRAC_PI_2, FRAC_PI_2, PI] {
+            let placements = fixture.analytic_placements(angle);
+            for body in &mut assembly.bodies {
+                body.pose = placements[&body.id];
+            }
+            let report = solve_mixed(&assembly, zero_budget).unwrap();
+            assert_eq!(report.outcome, SolveOutcome::Satisfied);
+            assert_eq!(report.placements, placements);
+            assert!(report.redundant_mates.is_empty());
+            assert_eq!(
+                report
+                    .mates
+                    .iter()
+                    .map(|report| (
+                        report.mate,
+                        report.reference_a,
+                        report.reference_b,
+                        report.body_a,
+                        report.body_b
+                    ))
+                    .collect::<Vec<_>>(),
+                [
+                    (200, 11, 21, 10, 20),
+                    (201, 22, 31, 20, 30),
+                    (202, 32, 41, 30, 40),
+                    (203, 12, 42, 10, 40),
+                ],
+            );
+            for mate in &report.mates {
+                assert!(mate.satisfied);
+                assert!(mate.linear_deviation.unwrap() <= fixture.tolerances.linear);
+                assert!(mate.angular_deviation.unwrap() <= fixture.tolerances.angular);
+            }
+            let freedom = report.freedom.as_ref().unwrap();
+            assert_eq!(freedom.rank, 17);
+            assert_eq!(freedom.mechanism_dof, 1);
+            assert!(freedom.floating_components.is_empty());
+            assert_eq!(freedom.body_dof[&10], 0);
+            if angle.abs() == FRAC_PI_2 {
+                for id in [20, 30, 40] {
+                    assert_eq!(freedom.body_dof[&id], 1);
+                }
+            }
+            assembly.bodies.reverse();
+            assembly.references.reverse();
+            assembly.mates.reverse();
+            assert_eq!(solve_mixed(&assembly, zero_budget).unwrap(), report);
+        }
+    }
+}
+
+#[test]
+fn slider_crank_batch_solves_small_perturbations() {
+    for units in [1.0, 1000.0] {
+        let fixture = slider_crank_fixture(units);
+        let mut assembly = fixture.assembly();
+        let analytic = fixture.analytic_placements(FRAC_PI_2);
+        for body in &mut assembly.bodies {
+            body.pose = analytic[&body.id];
+            if !body.grounded {
+                body.pose =
+                    apply_increment(body.pose, [1e-3, -2e-3, 5e-4, -2e-3, 1e-3, 1e-3], units)
+                        .unwrap();
+            }
+        }
+
+        let initial = solve_mixed(&assembly, SolveOptions { max_iterations: 0 }).unwrap();
+        assert_eq!(
+            initial.outcome,
+            SolveOutcome::Inconclusive(InconclusiveReason::IterationLimit)
+        );
+        let report = solve_mixed(&assembly, SolveOptions::default()).unwrap();
+        assert_eq!(report.outcome, SolveOutcome::Satisfied);
+        assert_eq!(report.placements[&10], assembly.bodies[0].pose);
+        assert_ne!(report.placements, initial.placements);
+        assert!(
+            report
+                .placements
+                .values()
+                .all(|pose| pose.validate().is_ok())
+        );
+        for mate in &report.mates {
+            assert!(mate.satisfied);
+            assert!(mate.linear_deviation.unwrap() <= fixture.tolerances.linear);
+            assert!(mate.angular_deviation.unwrap() <= fixture.tolerances.angular);
+        }
+
+        // The fit is unactuated, so compare to the oracle at the resulting phase.
+        let [w, _, _, z] = report.placements[&20].rotation;
+        let expected = fixture.analytic_placements(2.0 * libm::atan2(z, w));
+        for (body, pose) in &report.placements {
+            assert!(norm(subtract(pose.translation, expected[body].translation)) <= 1e-7 * units);
+            let expected_rotation = expected[body].rotation;
+            let sign = dot(&pose.rotation, &expected_rotation).signum();
+            let chord = pose
+                .rotation
+                .into_iter()
+                .zip(expected_rotation)
+                .map(|(component, expected)| (sign * component - expected).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            assert!(4.0 * libm::asin(0.5 * chord) <= 1e-7);
+        }
+    }
+}
+
+#[test]
+fn slider_crank_batch_measures_revolute_axial_gap_and_slider_twist() {
+    let fixture = slider_crank_fixture(1.0);
+    let mut assembly = fixture.assembly();
+    assembly.bodies[2].pose.translation[2] += 1e-3;
+    assembly.bodies[3].pose.rotation = [libm::cos(0.005), libm::sin(0.005), 0.0, 0.0];
+    let report = solve_mixed(&assembly, SolveOptions { max_iterations: 0 }).unwrap();
+
+    for mate in &report.mates[1..3] {
+        assert!(!mate.satisfied);
+        assert!((mate.linear_deviation.unwrap() - 1e-3).abs() <= 1e-14);
+        let angle = if mate.mate == 202 { 0.01 } else { 0.0 };
+        assert!((mate.angular_deviation.unwrap() - angle).abs() <= 1e-14);
+    }
+    let slider = &report.mates[3];
+    assert!(!slider.satisfied);
+    assert_eq!(slider.linear_deviation, Some(0.0));
+    assert!((slider.angular_deviation.unwrap() - 0.01).abs() <= 1e-14);
+}
+
+#[test]
+fn slider_crank_batch_validates_joint_records() {
+    let fixture = slider_crank_fixture(1.0);
+    let assembly = fixture.assembly();
+    let verify = |assembly: &MixedAssembly, error| {
+        assert_eq!(assembly.validate(), Err(error));
+        assert_eq!(solve_mixed(assembly, SolveOptions::default()), Err(error));
+    };
+
+    let mut edited = assembly.clone();
+    edited.references.retain(|reference| reference.id() != 21);
+    verify(
+        &edited,
+        ValidationError::MissingReference {
+            mate: 200,
+            reference: 21,
+        },
+    );
+    let mut edited = assembly.clone();
+    edited.references[1] = Reference::Frame(FrameReference {
+        id: 21,
+        ..fixture.slider.a
+    });
+    verify(
+        &edited,
+        ValidationError::WrongReferenceKind {
+            mate: 200,
+            reference: 21,
+            expected: ReferenceKind::Axis,
+            actual: ReferenceKind::Frame,
+        },
+    );
+    let mut edited = assembly.clone();
+    edited.mates[3] = Mate::Slider(SliderMate {
+        reference_a: 11,
+        reference_b: 42,
+        id: 203,
+    });
+    verify(
+        &edited,
+        ValidationError::WrongReferenceKind {
+            mate: 203,
+            reference: 11,
+            expected: ReferenceKind::Frame,
+            actual: ReferenceKind::Axis,
+        },
+    );
+    let mut edited = assembly.clone();
+    edited.mates[3] = Mate::Slider(SliderMate {
+        reference_a: 12,
+        reference_b: 42,
+        id: 200,
+    });
+    verify(&edited, ValidationError::DuplicateMate { mate: 200 });
+
+    let frame_index = assembly
+        .references
+        .iter()
+        .position(|reference| reference.id() == 12)
+        .unwrap();
+    for (frame, expected) in [
+        (
+            FrameReference {
+                id: 11,
+                ..fixture.slider.a
+            },
+            ValidationError::DuplicateReference { reference: 11 },
+        ),
+        (
+            FrameReference {
+                body: 99,
+                ..fixture.slider.a
+            },
+            ValidationError::MissingBody {
+                reference: 12,
+                body: 99,
+            },
+        ),
+        (
+            FrameReference {
+                origin: [f64::INFINITY, 0.0, 0.0],
+                ..fixture.slider.a
+            },
+            ValidationError::NonFiniteFrameOrigin { reference: 12 },
+        ),
+        (
+            FrameReference {
+                rotation: [f64::NAN, 0.0, 0.0, 0.0],
+                ..fixture.slider.a
+            },
+            ValidationError::InvalidFrameRotation {
+                reference: 12,
+                error: PoseError::NonFiniteRotation,
+            },
+        ),
+        (
+            FrameReference {
+                rotation: [2.0, 0.0, 0.0, 0.0],
+                ..fixture.slider.a
+            },
+            ValidationError::InvalidFrameRotation {
+                reference: 12,
+                error: PoseError::NonUnitRotation,
+            },
+        ),
+    ] {
+        let mut edited = assembly.clone();
+        edited.references[frame_index] = Reference::Frame(frame);
+        verify(&edited, expected);
+    }
+
+    let mut edited = assembly;
+    edited.references[0] = Reference::Axis(AxisReference {
+        direction: [0.0; 3],
+        ..fixture.revolutes[0].a
+    });
+    verify(
+        &edited,
+        ValidationError::ZeroAxisDirection { reference: 11 },
+    );
+}
 
 #[test]
 fn slider_crank_joint_jacobians_at_both_tilted_endpoints() {
@@ -41,18 +302,23 @@ fn slider_crank_joint_jacobians_at_both_tilted_endpoints() {
             origin: scale([-0.5, 0.75, 1.0]),
             direction: [-2.0, 1.0, 3.0],
         };
-        let clock_a = tilt([0.1, 0.5, -0.4]);
-        let clock_b = tilt([-0.4, -0.15, 0.2]);
+        let frame_a = FrameReference {
+            id: axis_a.id,
+            body: axis_a.body,
+            origin: axis_a.origin,
+            rotation: tilt([0.1, 0.5, -0.4]),
+        };
+        let frame_b = FrameReference {
+            id: axis_b.id,
+            body: axis_b.body,
+            origin: axis_b.origin,
+            rotation: tilt([-0.4, -0.15, 0.2]),
+        };
         check_endpoint_differences("revolute", units_per_metre, poses, length, |[a, b]| {
             joint::revolute((&axis_a, a), (&axis_b, b), length).unwrap()
         });
         check_endpoint_differences("slider", units_per_metre, poses, length, |[a, b]| {
-            joint::slider(
-                (a, axis_a.origin, clock_a),
-                (b, axis_b.origin, clock_b),
-                length,
-            )
-            .unwrap()
+            joint::slider((&frame_a, a), (&frame_b, b), length).unwrap()
         });
     }
 }
@@ -180,24 +446,11 @@ impl<'a> Probe<'a> {
             .collect::<Vec<_>>()
             .try_into()
             .unwrap();
-        let revolute_references = fixture
-            .revolutes
-            .iter()
-            .flat_map(|mate| [Reference::Axis(mate.a), Reference::Axis(mate.b)]);
-        // The existing scale takes origins from the existing reference records.
-        // Use the slider frames' origins in the same calculation for the probe.
-        let slider_origins = [fixture.slider.a, fixture.slider.b].map(|frame| {
-            Reference::Axis(AxisReference {
-                id: frame.id,
-                body: frame.body,
-                origin: frame.origin,
-                direction: joint::frame_axes(Pose::IDENTITY, frame.rotation)[0],
-            })
-        });
+        let assembly = fixture.assembly();
         let length = length_scale(
             &fixture.bodies,
-            revolute_references.chain(slider_origins),
-            [],
+            assembly.references,
+            assembly.mates,
             fixture.tolerances.linear,
         );
         Self {
@@ -297,10 +550,10 @@ impl<'a> Probe<'a> {
             let evaluation = joint::revolute(a, b, self.length).unwrap();
             hard.extend(self.hard_rows(evaluation, [mate.a.body, mate.b.body]));
         }
-        let frame =
-            |endpoint: FrameAttachment| (poses[&endpoint.body], endpoint.origin, endpoint.rotation);
         let mate = &fixture.slider;
-        let evaluation = joint::slider(frame(mate.a), frame(mate.b), self.length).unwrap();
+        let a = (&mate.a, poses[&mate.a.body]);
+        let b = (&mate.b, poses[&mate.b.body]);
+        let evaluation = joint::slider(a, b, self.length).unwrap();
         hard.extend(self.hard_rows(evaluation, [mate.a.body, mate.b.body]));
         hard
     }

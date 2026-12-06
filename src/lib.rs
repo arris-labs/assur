@@ -12,7 +12,6 @@ extern crate self as assur;
 mod fixture;
 
 mod geometry;
-#[cfg(test)]
 mod joint;
 mod model;
 mod shoulder;
@@ -20,9 +19,10 @@ mod solve;
 mod spin;
 
 pub use model::{
-    Assembly, AxisReference, Body, BodyId, ConcentricMate, Mate, MateId, MixedAssembly, Placements,
-    PlaneReference, PointReference, Pose, PoseError, Reference, ReferenceId, ReferenceKind,
-    SignedPointPlaneDistanceMate, Tolerances, ValidationError,
+    Assembly, AxisReference, Body, BodyId, ConcentricMate, FrameReference, Mate, MateId,
+    MixedAssembly, Placements, PlaneReference, PointReference, Pose, PoseError, Reference,
+    ReferenceId, ReferenceKind, RevoluteMate, SignedPointPlaneDistanceMate, SliderMate, Tolerances,
+    ValidationError,
 };
 pub use solve::{
     FloatingComponentFreedom, FreedomReport, InconclusiveReason, MateReport, ShaftSpinError,

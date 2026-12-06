@@ -1,5 +1,5 @@
 use crate::geometry::{Tangent, add, cross, dot, norm, rotate, scaled_difference, subtract, unit};
-use crate::{AxisReference, Pose};
+use crate::{AxisReference, FrameReference, Pose, Tolerances};
 
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
@@ -14,6 +14,10 @@ pub(super) struct Evaluation<const N: usize> {
 }
 
 impl<const N: usize> Evaluation<N> {
+    pub(super) fn is_satisfied(&self, tolerances: Tolerances) -> bool {
+        self.linear_deviation <= tolerances.linear && self.angular_deviation <= tolerances.angular
+    }
+
     fn finite(self) -> Option<Self> {
         let finite = self
             .residual
@@ -64,14 +68,14 @@ pub(super) fn revolute(
 
 /// Evaluate the lateral gap and the chords between frame +X and +Z.
 pub(super) fn slider(
-    a: (Pose, [f64; 3], [f64; 4]),
-    b: (Pose, [f64; 3], [f64; 4]),
+    a: (&FrameReference, Pose),
+    b: (&FrameReference, Pose),
     length: f64,
 ) -> Option<Evaluation<9>> {
-    let ((pose_a, origin_a, local_rotation_a), (pose_b, origin_b, local_rotation_b)) = (a, b);
-    let origins = Origins::new((pose_a, origin_a), (pose_b, origin_b), length);
-    let [travel_a, clock_a] = frame_axes(pose_a, local_rotation_a);
-    let [travel_b, clock_b] = frame_axes(pose_b, local_rotation_b);
+    let ((a, pose_a), (b, pose_b)) = (a, b);
+    let origins = Origins::new((pose_a, a.origin), (pose_b, b.origin), length);
+    let [travel_a, clock_a] = frame_axes(pose_a, a.rotation);
+    let [travel_b, clock_b] = frame_axes(pose_b, b.rotation);
     let linear = cross(origins.separation, travel_a);
     let [lx, ly, lz] = linear;
     let [tx, ty, tz] = subtract(travel_b, travel_a);

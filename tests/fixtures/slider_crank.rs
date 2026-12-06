@@ -1,4 +1,7 @@
-use assur::{AxisReference, Body, BodyId, MateId, Placements, Pose, ReferenceId, Tolerances};
+use assur::{
+    AxisReference, Body, BodyId, FrameReference, Mate, MateId, MixedAssembly, Placements, Pose,
+    Reference, ReferenceId, RevoluteMate, SliderMate, Tolerances,
+};
 use serde::Deserialize;
 use std::f64::consts::PI;
 
@@ -7,7 +10,7 @@ const FIXTURE: &str = include_str!("slider-crank.json");
 pub struct SliderCrankFixture {
     pub bodies: [Body; 4],
     pub revolutes: [Joint<AxisReference>; 3],
-    pub slider: Joint<FrameAttachment>,
+    pub slider: Joint<FrameReference>,
     pub ground_direction: [f64; 3],
     pub crank_direction: [f64; 3],
     pub tolerances: Tolerances,
@@ -19,15 +22,39 @@ pub struct Joint<Attachment> {
     pub b: Attachment,
 }
 
-#[derive(Clone, Copy, Deserialize)]
-pub struct FrameAttachment {
-    pub id: ReferenceId,
-    pub body: BodyId,
-    pub origin: [f64; 3],
-    pub rotation: [f64; 4],
-}
-
 impl SliderCrankFixture {
+    pub fn assembly(&self) -> MixedAssembly {
+        let revolutes = self.revolutes.iter();
+        let references = revolutes
+            .clone()
+            .flat_map(|joint| [Reference::Axis(joint.a), Reference::Axis(joint.b)])
+            .chain([
+                Reference::Frame(self.slider.a),
+                Reference::Frame(self.slider.b),
+            ])
+            .collect();
+        let mates = revolutes
+            .map(|joint| {
+                Mate::Revolute(RevoluteMate {
+                    id: joint.id,
+                    reference_a: joint.a.id,
+                    reference_b: joint.b.id,
+                })
+            })
+            .chain([Mate::Slider(SliderMate {
+                id: self.slider.id,
+                reference_a: self.slider.a.id,
+                reference_b: self.slider.b.id,
+            })])
+            .collect();
+        MixedAssembly {
+            bodies: self.bodies.to_vec(),
+            references,
+            mates,
+            tolerances: self.tolerances,
+        }
+    }
+
     pub fn lengths(&self) -> (f64, f64) {
         (self.revolutes[1].a.origin[0], self.revolutes[2].a.origin[0])
     }
@@ -79,9 +106,11 @@ pub fn slider_crank_fixture(units_per_metre: f64) -> SliderCrankFixture {
         origin: scale(raw.origin),
         direction: raw.direction,
     };
-    let frame = |raw: FrameAttachment| FrameAttachment {
+    let frame = |raw: Frame| FrameReference {
+        id: raw.id,
+        body: raw.body,
         origin: scale(raw.origin),
-        ..raw
+        rotation: raw.rotation,
     };
     SliderCrankFixture {
         bodies: fixture.bodies.map(|raw| Body {
@@ -115,7 +144,7 @@ pub fn slider_crank_fixture(units_per_metre: f64) -> SliderCrankFixture {
 struct Fixture {
     bodies: [AuthoredBody; 4],
     revolutes: [AuthoredJoint<Axis>; 3],
-    slider: AuthoredJoint<FrameAttachment>,
+    slider: AuthoredJoint<Frame>,
     ground_direction: [f64; 3],
     crank_direction: [f64; 3],
     linear_tolerance: f64,
@@ -143,4 +172,12 @@ struct Axis {
     body: BodyId,
     origin: [f64; 3],
     direction: [f64; 3],
+}
+
+#[derive(Deserialize)]
+struct Frame {
+    id: ReferenceId,
+    body: BodyId,
+    origin: [f64; 3],
+    rotation: [f64; 4],
 }
