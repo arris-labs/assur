@@ -117,6 +117,23 @@ pub(super) fn frame_axes(pose: Pose, local_rotation: [f64; 4]) -> [[f64; 3]; 2] 
     [X, Z].map(|axis| rotate(body_rotation, rotate(local_rotation, axis)))
 }
 
+/// Measure signed travel from the ground attachment along its directed +X axis.
+pub(super) fn slider_position(
+    ground: (FrameReference, Pose),
+    moving: (FrameReference, Pose),
+    length: f64,
+) -> Option<f64> {
+    let ((ground, ground_pose), (moving, moving_pose)) = (ground, moving);
+    let origins = Origins::new(
+        (ground_pose, ground.origin),
+        (moving_pose, moving.origin),
+        length,
+    );
+    let [travel, _] = frame_axes(ground_pose, ground.rotation);
+    let position = length * dot(origins.separation, travel);
+    position.is_finite().then_some(position)
+}
+
 fn frame_angle([x_a, z_a]: [[f64; 3]; 2], [x_b, z_b]: [[f64; 3]; 2]) -> f64 {
     let y_a = cross(z_a, x_a);
     let y_b = cross(z_b, x_b);

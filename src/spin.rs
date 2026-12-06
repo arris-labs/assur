@@ -89,20 +89,35 @@ impl AngleChart {
     }
 
     pub(super) fn residual(&self, phase: f64) -> Option<f64> {
-        Some(chart_offset(self.anchor, phase)? - self.target_offset)
+        Some(self.offset(phase)? - self.target_offset)
+    }
+
+    pub(super) fn offset(&self, phase: f64) -> Option<f64> {
+        chart_offset(self.anchor, phase)
+    }
+
+    pub(super) fn span(&self) -> f64 {
+        self.target_offset.abs()
+    }
+
+    pub(super) fn interpolate(&self, fraction: f64) -> f64 {
+        principal(self.anchor + fraction * self.target_offset)
     }
 }
 
 fn chart_offset(anchor: f64, phase: f64) -> Option<f64> {
-    let difference = phase - anchor;
-    let offset = if difference > PI {
-        difference - TAU
-    } else if difference < -PI {
-        difference + TAU
-    } else {
-        difference
-    };
+    let offset = principal(phase - anchor);
     (offset.abs() < CHART_RADIUS).then_some(offset)
+}
+
+fn principal(angle: f64) -> f64 {
+    if angle > PI {
+        angle - TAU
+    } else if angle < -PI {
+        angle + TAU
+    } else {
+        angle
+    }
 }
 
 #[cfg(test)]

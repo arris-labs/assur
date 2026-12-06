@@ -26,8 +26,10 @@ pub use model::{
 };
 pub use solve::{
     FloatingComponentFreedom, FreedomReport, InconclusiveReason, MateReport, ShaftSpinError,
-    ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec, SolveOptions,
-    SolveOutcome, SolveReport, solve, solve_mixed,
+    ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec, SliderCrankCoordinate,
+    SliderCrankDrive, SliderCrankError, SliderCrankRejection, SliderCrankReport,
+    SliderCrankSession, SliderCrankSpec, SolveOptions, SolveOutcome, SolveReport, solve,
+    solve_mixed,
 };
 
 #[cfg(feature = "python")]

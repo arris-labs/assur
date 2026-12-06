@@ -126,7 +126,7 @@ open Cycle 2 integration criterion. [Charter](../../SEED.md#cycle-2--drive-a-clo
   corrupted placements. Verify the violations in Acceptance and
   compare physical deviations to the batch measurements. Run
   `cargo test --locked -p assur-check --test slider_crank`.
-- [ ] Step 4 **[3]** — Deliver the Rust session and crank drive. Extend
+- [x] Step 4 **[3]** — Deliver the Rust session and crank drive. Extend
   the shared trial loop to assemble a drive row in the sorted free-body
   columns and accept by the session's active equations and chart.
   Preserve the shaft's behavior through its existing entry point.
@@ -287,6 +287,27 @@ at the perturbed starting pose and the solved pose. The two corruptions
 identify exactly the expected joints. The checks also exercise a slider
 with nonzero local offsets and composed body and attachment orientations.
 [Checker tests](../../crates/assur-check/tests/slider_crank.rs)
+
+## Step 4 evidence
+
+The crank drive keeps one principal-angle chart for the entire request.
+It spaces continuation targets at most π/4 apart, restricts trial phases
+to within π/2 of the preceding accepted checkpoint and requires the rod's
+projection along slider travel to retain its starting sign. The supported
+inline linkage has a rod longer than its crank radius, so that projection
+can identify the branch through both dead centres. All checkpoints share
+one trial budget. The session commits only after the final checkpoint
+satisfies the hard joints and the crank target at rank 18.
+
+The Rust replay compares the sweep, reversal and release with the
+independent checker and the analytic poses in metres and millimetres
+under both the identity and a rotated, translated world frame. It also
+checks the half-turn tie, invalid targets, malformed and rank-deficient
+starts, and preservation of the accepted report when the budget expires
+before or after an intermediate checkpoint. Renumbered and reversed
+joints exercise the sorted crank columns and authored slider zero.
+[Session](../../src/solve/slider_crank.rs) ·
+[Checker replay](../../crates/assur-check/tests/slider_crank.rs)
 
 ## Acceptance
 

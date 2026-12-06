@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 mod freedom;
 mod shaft_spin;
+mod slider_crank;
 #[cfg(test)]
 #[path = "../tests/fixtures/slider_crank.rs"]
 mod slider_crank_fixture;
@@ -21,6 +22,10 @@ pub use freedom::{FloatingComponentFreedom, FreedomReport};
 
 pub use shaft_spin::{
     ShaftSpinError, ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec,
+};
+pub use slider_crank::{
+    SliderCrankCoordinate, SliderCrankDrive, SliderCrankError, SliderCrankRejection,
+    SliderCrankReport, SliderCrankSession, SliderCrankSpec,
 };
 
 const INITIAL_DAMPING: f64 = 1e-3;
@@ -238,6 +243,7 @@ struct Iteration {
     placements: Placements,
     evaluations: Evaluations,
     outcome: Result<FreedomReport, InconclusiveReason>,
+    trials: usize,
 }
 
 impl Solver {
@@ -289,30 +295,34 @@ impl Solver {
     fn evaluate_hard(&self, placements: &Placements) -> Evaluations {
         Evaluations {
             hard: evaluate_mates(&self.mates, placements, self.length),
-            spin: None,
+            drive: None,
         }
     }
 
     fn evaluate_trial(
         &self,
         placements: &Placements,
-        drive: Option<&Drive<'_>>,
+        drive: Option<&dyn Drive>,
     ) -> Option<Evaluations> {
-        let spin = match drive {
-            Some(drive) => Some(drive.evaluate(placements)?),
+        let drive = match drive {
+            Some(drive) => Some(drive.evaluate(placements, self.tolerances)?),
             None => None,
         };
         Some(Evaluations {
-            spin,
+            drive,
             ..self.evaluate_hard(placements)
         })
     }
 
     fn jacobian(&self, evaluations: &Evaluations) -> Vec<Vec<f64>> {
         let mut jacobian = assemble_jacobian(&self.mates, &evaluations.hard, &self.free_bodies);
-        if let Some(spin) = &evaluations.spin {
-            // A spin session has exactly one free body, the shaft.
-            jacobian.push(spin.jacobian.to_vec());
+        if let Some(drive) = &evaluations.drive {
+            let mut row = vec![0.0; self.free_bodies.len() * TANGENT_DIMENSION];
+            if let Ok(index) = self.free_bodies.binary_search(&drive.body) {
+                let start = index * TANGENT_DIMENSION;
+                row[start..start + TANGENT_DIMENSION].copy_from_slice(&drive.jacobian);
+            }
+            jacobian.push(row);
         }
         jacobian
     }
@@ -335,14 +345,15 @@ impl Solver {
             return None;
         }
         let freedom = self.freedom(placements, evaluations);
-        (evaluations.spin.is_none() || freedom.rank == TANGENT_DIMENSION).then_some(freedom)
+        (evaluations.drive.is_none() || freedom.rank == self.free_bodies.len() * TANGENT_DIMENSION)
+            .then_some(freedom)
     }
 
     fn iterate(
         &self,
         mut placements: Placements,
         mut evaluations: Evaluations,
-        drive: Option<&Drive<'_>>,
+        drive: Option<&dyn Drive>,
         options: SolveOptions,
     ) -> Iteration {
         if let Some(freedom) = self.accepted_freedom(&placements, &evaluations) {
@@ -350,10 +361,12 @@ impl Solver {
                 placements,
                 evaluations,
                 outcome: Ok(freedom),
+                trials: 0,
             };
         }
         let mut damping = INITIAL_DAMPING;
         let mut reason = InconclusiveReason::IterationLimit;
+        let mut trials = 0;
         for _ in 0..options.max_iterations {
             if self.free_bodies.is_empty() {
                 reason = InconclusiveReason::Stalled;
@@ -365,6 +378,7 @@ impl Solver {
             };
             let jacobian = self.jacobian(&evaluations);
             let residual = evaluations.residual();
+            trials += 1;
             let trial = damped_step(&jacobian, &residual, damping)
                 .and_then(|step| {
                     trial_placements(&placements, &self.free_bodies, &step, self.length)
@@ -379,6 +393,7 @@ impl Solver {
                         placements: trial,
                         evaluations: trial_evaluations,
                         outcome: Ok(freedom),
+                        trials,
                     };
                 }
                 if trial_evaluations
@@ -401,6 +416,7 @@ impl Solver {
             placements,
             evaluations,
             outcome: Err(reason),
+            trials,
         }
     }
 
@@ -430,32 +446,43 @@ impl Solver {
     }
 }
 
-struct Drive<'a> {
+trait Drive {
+    fn evaluate(&self, placements: &Placements, tolerances: Tolerances) -> Option<DriveEvaluation>;
+}
+
+struct AngleDrive<'a> {
     geometry: &'a spin::Geometry,
-    shaft: BodyId,
+    body: BodyId,
     chart: spin::AngleChart,
 }
 
-impl Drive<'_> {
-    fn evaluate(&self, placements: &Placements) -> Option<SpinEvaluation> {
-        let evaluation = self.geometry.evaluate(*placements.get(&self.shaft)?)?;
-        Some(SpinEvaluation {
-            phase: evaluation.phase,
-            error: self.chart.residual(evaluation.phase)?,
+impl Drive for AngleDrive<'_> {
+    fn evaluate(&self, placements: &Placements, tolerances: Tolerances) -> Option<DriveEvaluation> {
+        let evaluation = self.geometry.evaluate(*placements.get(&self.body)?)?;
+        let error = self.chart.residual(evaluation.phase)?;
+        Some(DriveEvaluation {
+            body: self.body,
+            value: evaluation.phase,
+            error,
+            residual: error,
+            satisfied: error.abs() <= tolerances.angular,
             jacobian: evaluation.jacobian,
         })
     }
 }
 
-struct SpinEvaluation {
-    phase: f64,
+struct DriveEvaluation {
+    body: BodyId,
+    value: f64,
     error: f64,
+    residual: f64,
+    satisfied: bool,
     jacobian: Tangent,
 }
 
 struct Evaluations {
     hard: Vec<Option<Evaluation>>,
-    spin: Option<SpinEvaluation>,
+    drive: Option<DriveEvaluation>,
 }
 
 impl Evaluations {
@@ -464,10 +491,7 @@ impl Evaluations {
             evaluation
                 .as_ref()
                 .is_some_and(|value| value.is_satisfied(tolerances))
-        }) && self
-            .spin
-            .as_ref()
-            .is_none_or(|spin| spin.error.abs() <= tolerances.angular)
+        }) && self.drive.as_ref().is_none_or(|drive| drive.satisfied)
     }
 
     fn residual(&self) -> Vec<f64> {
@@ -475,7 +499,7 @@ impl Evaluations {
             .iter()
             .flatten()
             .flat_map(|evaluation| evaluation.rows().residual.iter().copied())
-            .chain(self.spin.iter().map(|spin| spin.error))
+            .chain(self.drive.iter().map(|drive| drive.residual))
             .collect()
     }
 
@@ -485,8 +509,8 @@ impl Evaluations {
             let residual = evaluation.as_ref()?.rows().residual;
             cost += dot(residual, residual);
         }
-        if let Some(spin) = &self.spin {
-            cost += spin.error * spin.error;
+        if let Some(drive) = &self.drive {
+            cost += drive.residual * drive.residual;
         }
         cost.is_finite().then_some(cost)
     }

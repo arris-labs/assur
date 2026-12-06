@@ -1,5 +1,5 @@
 use super::{
-    Drive, Endpoints, FreedomReport, MateReport, SolveOptions, Solver, initial_placements,
+    AngleDrive, Endpoints, FreedomReport, MateReport, SolveOptions, Solver, initial_placements,
 };
 use crate::geometry::{cross, norm, unit};
 use crate::spin::{AngleChart, Geometry, registered_direction};
@@ -313,9 +313,9 @@ impl ShaftSpinSession {
         if !(-PI..=PI).contains(&angle) {
             return Err(ShaftSpinError::InvalidTarget);
         }
-        let drive = Drive {
+        let drive = AngleDrive {
             geometry: &self.geometry,
-            shaft: self.shaft,
+            body: self.shaft,
             chart: AngleChart::new(self.report.phase, angle).ok_or(Rejected(BranchAmbiguity))?,
         };
         let placements = self.report.placements.clone();
@@ -332,12 +332,12 @@ impl ShaftSpinSession {
                 InconclusiveReason::Stalled => Stalled,
             })
         })?;
-        let spin = result.evaluations.spin.ok_or(Rejected(Stalled))?;
+        let spin = result.evaluations.drive.ok_or(Rejected(Stalled))?;
         self.report = ShaftSpinReport {
             placements: result.placements,
             mates: self.solver.mate_reports(&result.evaluations.hard),
             freedom,
-            phase: spin.phase,
+            phase: spin.value,
             target: Some(angle),
             angular_error: Some(spin.error),
         };
