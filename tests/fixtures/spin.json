@@ -1,0 +1,31 @@
+{
+  "housing": 10,
+  "shaft": 20,
+  "registration": {
+    "concentric_mate": 100,
+    "shoulder_mate": 101,
+    "bore_direction": [1, 0, 0],
+    "shaft_direction": [1, 0, 0]
+  },
+  "seated_candidate": "seated",
+  "flipped_candidate": "flipped",
+  "axial_corruption": 1,
+  "marker": [2, 0, 0],
+  "quarter_turn_marker": [5, 2, 2],
+  "marker_tolerance": 1e-7,
+  "quarter_turn": [
+    { "action": "drive", "name": "half-turn-tie", "target": 3.141592653589793, "rejection": "branch_ambiguity" },
+    { "action": "drive", "name": "zero", "target": 0 },
+    { "action": "drive", "name": "eighth-pi", "target": 0.39269908169872414 },
+    { "action": "drive", "name": "quarter-pi", "target": 0.7853981633974483 },
+    { "action": "drive", "name": "zero-budget", "target": 1.5707963267948966, "max_iterations": 0, "rejection": "iteration_limit" },
+    { "action": "drive", "name": "quarter-turn", "target": 1.5707963267948966 },
+    { "action": "release", "name": "release" },
+    { "action": "drive", "name": "after-release", "target": 0.7853981633974483, "expected_increment": -0.7853981633974483 }
+  ],
+  "wrap": [
+    { "action": "drive", "name": "before-wrap", "target": 2.748893571891069 },
+    { "action": "drive", "name": "wrap-forward", "target": -2.748893571891069, "expected_increment": 0.7853981633974483 },
+    { "action": "drive", "name": "wrap-backward", "target": 2.748893571891069, "expected_increment": -0.7853981633974483 }
+  ]
+}

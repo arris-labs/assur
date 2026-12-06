@@ -97,7 +97,7 @@ The following contract follows [ADR 0005](../adr/0005-shaft-spin-drive.md).
   roundoff. An external Rust caller exercised drive and release with the
   Python feature enabled. The native and Wasm batch digests matched the
   recorded shoulder digests in both units.
-- [ ] Step 4 **[2]** — Add `tests/fixtures/spin.json` and its shared Rust
+- [x] Step 4 **[2]** — Add `tests/fixtures/spin.json` and its shared Rust
   reader `tests/fixtures/spin.rs`, reusing the authored concentric and
   shoulder fixtures and the analytic seated candidate. Add the new
   fixture files to the package include list in `Cargo.toml`. Replay the
@@ -106,6 +106,9 @@ The following contract follows [ADR 0005](../adr/0005-shaft-spin-drive.md).
   the shaft marker for the angle check, using the accepted placements
   and fixture directions. Exercise the corrupted poses and retry cases
   below. Run `cargo test --locked -p assur-check --test spin`.
+  The shared fixture uses the shoulder candidates for the seated pose
+  and flipped rotation. The checker replay measures spin from the
+  transformed marker's azimuth and passes in both units.
 - [ ] Step 5 **[2]** — Extend
   `crates/assur-check/examples/report-parity.rs` with accepted,
   rejected, wrap and released states. Encode phase, outcome, angular
