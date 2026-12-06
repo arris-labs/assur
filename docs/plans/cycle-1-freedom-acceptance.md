@@ -29,7 +29,7 @@ type. Record the choice in an ADR.
 
 - [x] Step 1 **[3]** — Implement and document floating component classification and freedom in Rust. Exercise disconnected pairs, isolated bodies, self mates, shared ground, ordering and tolerance-edge gauge behavior with `cargo test --locked --workspace`.
 - [x] Step 2 **[2]** — Expose the report in Python and verify the installed wheel reads ordered component records. Run `tools/check-python.sh`.
-- [ ] Step 3 **[2]** — Replay point coincidence and disconnected components through Rust, installed Python, and native/Wasm. Use shared point fixture inputs and independent geometry checks. Run `tools/check-report-parity.sh` and `tools/check-python.sh`.
+- [x] Step 3 **[2]** — Replay point coincidence and disconnected components through Rust, installed Python, and native/Wasm. Use shared point fixture inputs and independent geometry checks. Run `tools/check-report-parity.sh` and `tools/check-python.sh`.
 
 ## Acceptance
 

@@ -36,6 +36,12 @@ class DisconnectedTests(unittest.TestCase):
         for scale in (1, 1000):
             with self.subTest(scale=scale):
                 records = disconnected_records(scale)
+                base_report = solve(make_assembly(records))
+                self.assertEqual(base_report.outcome, SolveOutcome.Satisfied)
+                self.assertEqual(
+                    (base_report.freedom.rank, base_report.freedom.mechanism_dof), (8, 10)
+                )
+                self.assertEqual(list(base_report.freedom.floating_components), [30])
                 records["bodies"].append({
                     "id": 5,
                     "grounded": False,

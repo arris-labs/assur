@@ -1,0 +1,15 @@
+{
+  "target": [5, 0, 2],
+  "moving_point": [2, 0, 0],
+  "planes": [
+    { "reference": 11, "mate": 110, "normal": [1, 0, 0] },
+    { "reference": 12, "mate": 111, "normal": [0, 1, 0] },
+    { "reference": 13, "mate": 112, "normal": [0, 0, 1] }
+  ],
+  "candidates": [
+    { "name": "turn-x", "pose": { "translation": [3, 0, 2], "rotation": [0, 1, 0, 0] }, "violations": [] },
+    { "name": "turn-y", "pose": { "translation": [7, 0, 2], "rotation": [0, 0, 1, 0] }, "violations": [] },
+    { "name": "turn-z", "pose": { "translation": [7, 0, 2], "rotation": [0, 0, 0, 1] }, "violations": [] },
+    { "name": "shift-z", "pose": { "translation": [3, 0, 3], "rotation": [0, 1, 0, 0] }, "violations": [112] }
+  ]
+}

@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
 use assur::{
-    Assembly, Body, ConcentricMate, FreedomReport, InconclusiveReason, MateId, MateReport,
+    Assembly, Body, ConcentricMate, FreedomReport, InconclusiveReason, Mate, MateId, MateReport,
     MixedAssembly, Placements, ShaftSpinError, ShaftSpinRejection, ShaftSpinReport,
     ShaftSpinSession, ShaftSpinSpec, SolveOptions, SolveOutcome, SolveReport, solve, solve_mixed,
 };
@@ -10,6 +10,12 @@ use assur_check::{CheckReport, MixedCheckReport, check, check_mixed};
 #[allow(dead_code)]
 #[path = "../../../tests/fixtures/spin.rs"]
 mod spin;
+
+#[path = "../../../tests/fixtures/disconnected.rs"]
+mod disconnected;
+
+#[path = "../../../tests/fixtures/point_coincidence.rs"]
+mod point_coincidence;
 
 use shoulder::concentric::{concentric_fixture, scale_assembly_lengths};
 use shoulder::{scale_mixed_assembly_lengths, scale_pose_lengths, shoulder_fixture};
@@ -30,6 +36,31 @@ fn main() {
     replay_shoulder(scale);
     replay_spin(scale);
     replay_attribution(scale);
+    replay(
+        "disconnected",
+        &disconnected::disconnected_fixture(scale),
+        SolveOptions::default(),
+        SolveOutcome::Satisfied,
+    );
+    replay_point_coincidence(scale);
+}
+
+fn replay_point_coincidence(scale: f64) {
+    let (mut assembly, candidates) = point_coincidence::point_fixture(scale);
+    let (solved, _) = replay_mixed("point-solved", &assembly, SolveOptions::default(), &[]);
+    let freedom = solved.freedom.unwrap();
+    assert_eq!((freedom.rank, freedom.mechanism_dof), (3, 3));
+    for candidate in candidates {
+        let shaft = &mut assembly.bodies[1];
+        assert_eq!(shaft.id, 20);
+        shaft.pose = point_coincidence::scale_pose_lengths(candidate.pose.into(), scale);
+        replay_mixed(
+            &candidate.name,
+            &assembly,
+            ZERO_BUDGET,
+            &candidate.violations,
+        );
+    }
 }
 
 fn replay_concentric(scale: f64) {
@@ -134,13 +165,19 @@ fn replay_mixed(
     let checked = check_mixed(assembly, placements).unwrap();
     assert_eq!(checked.is_satisfied(), violated_mates.is_empty(), "{name}");
     assert!(checked.grounded_violations.is_empty(), "{name}");
-    let verdicts = [100, 101].map(|id| (id, !violated_mates.contains(&id)));
+    let mut mates = assembly.mates.clone();
+    mates.sort_unstable_by_key(Mate::id);
+    let verdicts = || {
+        mates
+            .iter()
+            .map(|mate| (mate.id(), !violated_mates.contains(&mate.id())))
+    };
     assert!(
         checked
             .mates
             .iter()
             .map(|mate| (mate.mate, mate.satisfied))
-            .eq(verdicts),
+            .eq(verdicts()),
         "{name}"
     );
     assert!(
@@ -148,11 +185,15 @@ fn replay_mixed(
             .mates
             .iter()
             .map(|mate| (mate.mate, mate.satisfied))
-            .eq(verdicts),
+            .eq(verdicts()),
         "{name}"
     );
-    assert_eq!(checked.mates[1].angular_deviation, None, "{name}");
-    assert_eq!(report.mates[1].angular_deviation, None, "{name}");
+    for ((mate, measured), authored) in report.mates.iter().zip(&checked.mates).zip(mates) {
+        if matches!(authored, Mate::SignedPointPlaneDistance(_)) {
+            assert_eq!(mate.angular_deviation, None, "{name}");
+            assert_eq!(measured.angular_deviation, None, "{name}");
+        }
+    }
 
     let canonical = canonical_report(&report);
     let mut variant = assembly.clone();
@@ -408,6 +449,18 @@ fn write_report_records(
         writeln!(output, "freedom {} {}", freedom.rank, freedom.mechanism_dof).unwrap();
         for (body, dof) in &freedom.body_dof {
             writeln!(output, "body-freedom {body} {dof}").unwrap();
+        }
+        for (id, component) in &freedom.floating_components {
+            write!(
+                output,
+                "floating {id} {} {}",
+                component.rigid_dof, component.internal_dof
+            )
+            .unwrap();
+            for body in &component.bodies {
+                write!(output, " {body}").unwrap();
+            }
+            output.push('\n');
         }
     }
 }
