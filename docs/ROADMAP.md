@@ -162,10 +162,12 @@ or z = 3 m, depending on the remaining target.
 [Shared fixture](../tests/fixtures/shoulder.json) ·
 [Attribution contract](adr/0006-shoulder-mate-attribution.md)
 
-The Rust 1.85 workspace tests and shared gate passed. The installed wheel
-passed 15 tests each on CPython 3.10.18 and 3.13.14. Reordered inputs and
-equivalent pose encodings kept the canonical reports identical. The
-executed native and Wasm replay matched in both unit variants.
+Retirement verification at `b4361f3e76824791e465a2bae0e942fbe61024d0`
+passed the shared gate and the Rust 1.85 workspace tests with all features.
+The installed wheel passed the README examples and 15 tests each on
+CPython 3.10.18 and 3.13.14. Reordered inputs and equivalent pose encodings
+kept the canonical reports identical. The executed native and Wasm replay
+matched in both unit variants.
 
 | Units | Native and Wasm SHA-256 |
 | --- | --- |
