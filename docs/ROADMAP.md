@@ -11,8 +11,8 @@ on CPython 3.10 and 3.13.
 
 ## Cycle 1 — seat and rotate a shaft
 
-Open. The concentric solve is verified. Next, add signed shoulder distance
-mate 101 to remove axial travel while leaving spin.
+Open. Shaft alignment and shoulder seating are verified. Next, drive spin
+through π/2 and release the drive to restore one degree of freedom.
 
 | Edit | Expected result |
 | --- | --- |
@@ -54,6 +54,55 @@ With Wasmtime 50.0.1 the paired SHA-256 digests matched in each unit variant.
 | --- | --- |
 | Metres | `95cf53be5d87d9bdbf0103c706765881699e3ecefeb807c365976acccd91040b` |
 | Millimetres | `6c6994288fa0763f2898c94ff7635ff1ee7a4c05e87fc5a642014fd428dbf299` |
+
+### Signed shoulder distance mate 101 verification
+
+At `277a6b139545470181352360a9af19180fd65e3b`, the mixed fixture
+solved mates 100 and 101 together in metres and millimetres. Housing 10
+stayed fixed and shaft 20 seated at `(5, 0, 2)` m with its +Z axis aligned.
+Target −1 m seated the shaft at z = 1 m. Both targets gave rank 5, with
+0 DoF for the housing and 1 DoF each for the shaft and mechanism. The
+linear tolerances were `1e-8 m` and `1e-5 mm`. The angular tolerance was
+`1e-8 rad` in both variants. [Fixture](../tests/fixtures/shoulder.json) ·
+[Seating contract](adr/0004-signed-point-plane-distance.md)
+
+The independent checker accepted seated and spun poses, rejected the
+flipped axis against mate 100, and rejected seats shifted by ±1 m against
+mate 101 with signed errors. The solver and checker agreed at and just
+outside the inclusive linear tolerance for different characteristic
+lengths. They also agreed just outside the bound with a rotated plane.
+The focused tests cover normal and target reversal, a local offset at a
+shared world z of `2^53`,
+typed validation with caller IDs, and a zero trial budget that returns
+the authored placements and ordered deviations. An isolated shoulder
+gave rank 1 with one free endpoint body and rank 0 with both endpoints on
+the same free body. Both endpoint Jacobian blocks met the `1e-9` central
+difference bound at tangent step `1e-5` in each unit variant.
+[Integration tests](../crates/assur-check/tests/shoulder.rs)
+
+The following checks passed, including the Wasm core build and the Rust
+and installed-wheel [README examples](../README.md). The installed wheel
+passed all 11 Python tests on CPython 3.10 and 3.13.
+
+```sh
+cargo test --locked -p assur --lib shoulder
+cargo test --locked -p assur-check --test shoulder
+cargo test --locked -p assur --lib
+cargo +1.85.0 test --locked --workspace --all-features
+tools/check.sh
+tools/check-report-parity.sh
+ASSUR_CHECK_PYTHON=3.10 tools/check-python.sh
+```
+
+The shared gate ran the [native and Wasm replay](../tools/check-report-parity.sh)
+with Wasmtime 50.0.1. It exercised solved, zero-budget and corrupted
+candidates, reordered records, and equivalent pose encodings. Each SHA-256
+digest covers both the concentric and mixed reports in its unit variant.
+
+| Units | Native and Wasm SHA-256 |
+| --- | --- |
+| Metres | `84b92c7a07ffb146639eb621c9c17d2e2e1614559c63a3b3183250d30f90fab5` |
+| Millimetres | `1ab9ae3f1ede934401f9d735997b9b203e31ab859fa464009a12aa4359def304` |
 
 ### Cycle acceptance
 

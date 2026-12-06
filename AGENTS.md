@@ -23,8 +23,8 @@ for the current design and work.
 
 ## Current state
 
-Rust and Python expose `coincident_point_translation(fixed, moving)` and a
-batch solver for same-sense concentric mates. The `assur-check` crate
-independently measures candidate placements. The [roadmap](docs/ROADMAP.md)
-records verified shaft alignment and the remaining Cycle 1 work, starting
-with the signed shoulder distance mate.
+Rust and Python expose `coincident_point_translation(fixed, moving)` and
+batch solving for same-sense concentric and signed point-to-plane distance
+mates. The `assur-check` crate independently measures candidate placements.
+The [roadmap](docs/ROADMAP.md) records verified shaft alignment and seating.
+The next Cycle 1 edit drives shaft spin through a quarter turn and releases it.
