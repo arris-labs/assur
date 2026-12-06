@@ -105,12 +105,14 @@ impl AngleChart {
     }
 }
 
-fn chart_offset(anchor: f64, phase: f64) -> Option<f64> {
+/// Signed nearest-arc offset between principal angles, excluding the half-turn guard band.
+pub(super) fn chart_offset(anchor: f64, phase: f64) -> Option<f64> {
     let offset = principal(phase - anchor);
     (offset.abs() < CHART_RADIUS).then_some(offset)
 }
 
-fn principal(angle: f64) -> f64 {
+/// Reduce an angle in [-2π, 2π] into [-π, π].
+pub(super) fn principal(angle: f64) -> f64 {
     if angle > PI {
         angle - TAU
     } else if angle < -PI {

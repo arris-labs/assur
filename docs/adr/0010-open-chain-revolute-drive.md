@@ -1,7 +1,8 @@
 # 0010. Open-chain revolute drive
 
-Accepted for the initial open-chain interaction. Implementation and
-verification are pending.
+Accepted for the initial open-chain interaction. The Step 3 records and
+angle semantics below have fixture evidence and await maintainer confirmation
+before binding.
 [Maintainer decision](../ideas/slider-crank-drive.md#arm-follow-up-decision)
 
 ## Contract
@@ -112,16 +113,8 @@ and return an undriven report. They use the supplied grounded placements
 and evaluate the free placements from the current attachments. The
 session retains the resolved chain and its last accepted report.
 
-`RevoluteChainReport` holds placements, accepted coordinates, measured
-principal twists, hard-mate measurements in
-mate ID order, equality freedom, an optional active drive and current
-stops by mate ID. The accepted coordinates are the values used for
-reevaluation after a geometry edit. `RevoluteChainRequest` carries a
-mate ID, target in radians and clamp policy. The proposed drive record
-reports the mate, requested and applied angles and whether clamping
-changed the angle. A stop carries its bound and allowed inward travel
-direction. Step 3 settles the exact request and report records and bound
-classification.
+The Step 3 records below carry the accepted coordinates used for
+reevaluation after a geometry edit.
 
 A drive evaluates a candidate from the accepted coordinates with only
 the selected angle changed. Upon success the selected and held
@@ -142,13 +135,10 @@ exception carries the failure kind and applicable IDs.
 
 ## Direct evaluation evidence
 
-The Step 2 Rust evaluator uses the proposed signature. Its candidate
-records carry the two registration directions for each joint and return
-placements, the supplied coordinates, measured principal twists, sorted
-hard-mate measurements and equality freedom. Direct evaluation accepts
-finite angles and preserves their supplied values for geometry edits.
-Availability and semantics of limits, drive and stop fields await the
-Step 3 decision.
+The Rust evaluator uses the proposed signature. Its records carry both
+registration directions for each joint and return placements, the supplied
+coordinates, measured principal twists, sorted hard-mate measurements and
+equality freedom.
 
 The evaluator validates the mixed assembly and requires one incoming
 edge per free body, at most one outgoing edge per body, and a single
@@ -166,6 +156,65 @@ bodies breaks only hinge 200. The direct evaluator reports hard rank 10
 and two mechanism DoF throughout these samples, with one DoF on the servo
 and two on the horn.
 [Independent replay](../../crates/assur-check/tests/revolute_chain.rs)
+
+## Step 3 angle semantics and records
+
+For a bounded joint, supply a finite interval with
+`−π < lower < upper < π`. Both endpoints are included. Direct evaluation
+preserves each supplied coordinate and returns
+`CoordinateOutOfBounds { mate, bound }` for a bounded value outside its
+interval. Invalid intervals return `InvalidLimits { mate }`.
+
+A bounded request compares the raw finite target to the endpoints in
+interval coordinates. With clamping enabled, a target below the interval
+applies the lower endpoint and a target above applies the upper endpoint.
+Without clamping, either returns `TargetOutOfBounds { mate, bound }`.
+An exact endpoint target applies unchanged and has `clamped == false`.
+The signed travel is the applied value minus the prior accepted coordinate.
+Wide intervals can therefore admit bounded travel of π radians or more.
+
+An unbounded joint preserves any finite coordinate supplied to direct
+evaluation. A drive target must be in `[-π, π]` and uses the signed
+nearest arc from the last measured twist. The shaft chart rejects offsets
+with magnitude at least `π − 1e-12` as `AmbiguousHalfTurn { mate }`.
+The two seam endpoints represent the same phase, with zero nominal
+travel between them. The original principal target is the applied
+coordinate. Non-finite targets and nonprincipal unbounded targets return
+`InvalidTarget { mate }`. An unknown mate returns
+`UnknownDriveMate { mate }`.
+[Shaft angle chart](0005-shaft-spin-drive.md)
+
+Stop classification uses exact accepted coordinate equality with an endpoint.
+The lower endpoint permits increasing travel and the upper permits decreasing
+travel. A pose is accepted when the shortest circular difference between
+its measured twist and the applied coordinate's principal phase is at most
+the assembly's angular tolerance. The difference check also covers
+measurement noise across the seam for bounds immediately inside it.
+A larger error returns `UnsatisfiedTwist { mate }`.
+
+| Rust record | Fields |
+| --- | --- |
+| `RevoluteChainJoint` | `parent_direction: [f64; 3]`, `child_direction: [f64; 3]`, `limits: Option<RevoluteChainLimits>` |
+| `RevoluteChainLimits` | `lower: f64`, `upper: f64` |
+| `RevoluteChainRequest` | `mate: MateId`, `target: f64`, `clamp: bool` |
+| `RevoluteChainDrive` | `mate: MateId`, `requested: f64`, `applied: f64`, `clamped: bool`, `delta: f64` |
+| `RevoluteChainStop` | `bound: RevoluteChainBound` (`Lower` or `Upper`), `inward: RevoluteChainTravel` (`Increasing` or `Decreasing`) |
+| `RevoluteChainReport` | `placements: Placements`, `coordinates: BTreeMap<MateId, f64>`, `measured_twists: BTreeMap<MateId, f64>`, `mates: Vec<MateReport>`, `freedom: FreedomReport`, `active_drive: Option<RevoluteChainDrive>`, `stops: BTreeMap<MateId, RevoluteChainStop>` |
+
+Direct evaluation returns hard-mate equality freedom and an empty
+`active_drive`. The stop map lists every occupied endpoint in mate ID
+order. Session drive and release use the same records in Step 4.
+
+The offset two-pin fixture tests both endpoints at ±π/2 and their adjacent
+representable values. Each interior value stays free of a stop, and
+each exterior value is rejected without clamping and lands exactly at
+the endpoint with clamping. Requests of ±2π/3 reproduce the arm's
+clamping rule in both directions. The twist cases cover an exterior
+measured twist at the inclusive angular tolerance, a rejected larger
+deviation and a measured twist on the opposite side of the seam. The
+unbounded cases exercise signed π/4 travel across the wrap in both
+directions, a guarded half turn and an alternate valid target.
+[Angle tests](../../src/solve/revolute_chain.rs)
 
 ## ArriX adapter seams
 
@@ -216,11 +265,11 @@ a unique placement at specified coordinates and can evaluate it
 directly. Keeping evaluation in ArriX leaves the Assur-backed interaction
 gate open.
 
-- ⚠ OPEN: The Assur maintainer settles the Rust and Python records and
-  the exchange of accepted coordinates using the first preview and
-  edited-reference replay.
-- ⚠ OPEN: The Assur maintainer settles bound tolerance, seam handling and
-  out-of-range behavior for requests without clamping using upper, lower
-  and near-bound replay cases.
+- ⚠ OPEN: Before Step 5, the Assur maintainer confirms the Rust and Python
+  records and coordinate exchange against the preview and edited-reference
+  replay and the Step 3 record fixtures.
+- ⚠ OPEN: Before Step 5, the Assur maintainer confirms bound tolerance,
+  seam handling and out-of-range behavior against the Step 3 upper,
+  lower and near-bound cases.
 - ⚠ OPEN: The Assur maintainer checks the Cycle 2 drag and drive acceptance
   after an Assur-backed consumer capture.

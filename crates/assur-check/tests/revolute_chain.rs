@@ -126,6 +126,7 @@ fn assert_evaluation(
                 RevoluteChainJoint {
                     parent_direction,
                     child_direction,
+                    limits: None,
                 },
             )
         })

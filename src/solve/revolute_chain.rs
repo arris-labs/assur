@@ -1,11 +1,12 @@
 use super::{Endpoints, FreedomReport, MateReport, Solver};
 use crate::geometry::{add, cross, dot, norm, quaternion_product, rotate, subtract, unit};
-use crate::spin::registered_direction;
+use crate::spin::{chart_offset, principal, registered_direction};
 use crate::{
     AxisReference, BodyId, MateId, MixedAssembly, Placements, Pose, PoseError, ReferenceId,
     ValidationError,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
 use std::{error::Error, fmt};
 
 /// Body-local directions that register zero twist at a revolute joint.
@@ -18,24 +19,80 @@ pub struct RevoluteChainJoint {
     pub parent_direction: [f64; 3],
     /// Registration on the body of the mate's second endpoint.
     pub child_direction: [f64; 3],
+    /// Optional finite coordinate interval strictly inside (-π, π).
+    pub limits: Option<RevoluteChainLimits>,
 }
 
-/// Evaluated placements and undriven equality freedom of a grounded revolute chain.
+/// Inclusive travel limits in radians, with -π < lower < upper < π.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RevoluteChainLimits {
+    pub lower: f64,
+    pub upper: f64,
+}
+
+/// One endpoint of a joint's travel interval.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RevoluteChainBound {
+    Lower,
+    Upper,
+}
+
+/// Direction of allowed travel from an active stop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RevoluteChainTravel {
+    Increasing,
+    Decreasing,
+}
+
+/// An exact endpoint occupied by the accepted coordinate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RevoluteChainStop {
+    pub bound: RevoluteChainBound,
+    pub inward: RevoluteChainTravel,
+}
+
+/// A temporary target for one joint in a revolute chain.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RevoluteChainRequest {
+    pub mate: MateId,
+    /// Requested angle in radians. An unbounded joint requires a principal angle in [-π, π].
+    pub target: f64,
+    /// Whether a bounded joint may apply its nearest endpoint for a target outside the interval.
+    pub clamp: bool,
+}
+
+/// The request and applied motion for the active drive.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RevoluteChainDrive {
+    pub mate: MateId,
+    pub requested: f64,
+    pub applied: f64,
+    pub clamped: bool,
+    /// Signed travel in radians, from the last accepted coordinate for a bounded
+    /// joint or along the nearest arc from the last measured twist for an unbounded joint.
+    pub delta: f64,
+}
+
+/// Evaluated placements, equality freedom and travel stops of a grounded revolute chain.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RevoluteChainReport {
     /// Local-to-world placements, with grounded poses copied exactly.
     pub placements: Placements,
-    /// Supplied coordinates in radians, keyed by mate ID.
+    /// Accepted coordinates in radians, keyed by mate ID.
     pub coordinates: BTreeMap<MateId, f64>,
     /// Principal twists measured from the returned placements, keyed by mate ID.
     pub measured_twists: BTreeMap<MateId, f64>,
     /// Hard-mate measurements in ascending mate ID order.
     pub mates: Vec<MateReport>,
-    /// Equality freedom of the hard mates.
+    /// Equality freedom, including any active drive and held coordinates.
     pub freedom: FreedomReport,
+    /// The active drive, if engaged.
+    pub active_drive: Option<RevoluteChainDrive>,
+    /// Stops at exact accepted endpoints, keyed by mate ID.
+    pub stops: BTreeMap<MateId, RevoluteChainStop>,
 }
 
-/// Why direct evaluation of a revolute chain failed.
+/// Why evaluation or a drive request failed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevoluteChainError {
     InvalidAssembly(ValidationError),
@@ -68,6 +125,26 @@ pub enum RevoluteChainError {
     NonFiniteCoordinate {
         mate: MateId,
     },
+    InvalidLimits {
+        mate: MateId,
+    },
+    CoordinateOutOfBounds {
+        mate: MateId,
+        bound: RevoluteChainBound,
+    },
+    UnknownDriveMate {
+        mate: MateId,
+    },
+    InvalidTarget {
+        mate: MateId,
+    },
+    TargetOutOfBounds {
+        mate: MateId,
+        bound: RevoluteChainBound,
+    },
+    AmbiguousHalfTurn {
+        mate: MateId,
+    },
     InvalidRegistration {
         mate: MateId,
         reference: ReferenceId,
@@ -81,6 +158,18 @@ pub enum RevoluteChainError {
     UnsatisfiedMate {
         mate: MateId,
     },
+    UnsatisfiedTwist {
+        mate: MateId,
+    },
+}
+
+impl fmt::Display for RevoluteChainBound {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Lower => "lower",
+            Self::Upper => "upper",
+        })
+    }
 }
 
 impl fmt::Display for RevoluteChainError {
@@ -115,6 +204,35 @@ impl fmt::Display for RevoluteChainError {
             Self::NonFiniteCoordinate { mate } => {
                 write!(formatter, "coordinate for mate {mate} must be finite")
             }
+            Self::InvalidLimits { mate } => {
+                write!(
+                    formatter,
+                    "limits for mate {mate} must satisfy -π < lower < upper < π"
+                )
+            }
+            Self::CoordinateOutOfBounds { mate, bound } => {
+                write!(
+                    formatter,
+                    "coordinate for mate {mate} is outside its {bound} bound"
+                )
+            }
+            Self::UnknownDriveMate { mate } => write!(formatter, "no chain joint for mate {mate}"),
+            Self::InvalidTarget { mate } => write!(
+                formatter,
+                "target for mate {mate} must be finite and in [-π, π] if the joint is unbounded"
+            ),
+            Self::TargetOutOfBounds { mate, bound } => {
+                write!(
+                    formatter,
+                    "target for mate {mate} is outside its {bound} bound"
+                )
+            }
+            Self::AmbiguousHalfTurn { mate } => {
+                write!(
+                    formatter,
+                    "target for mate {mate} is an ambiguous half turn"
+                )
+            }
             Self::InvalidRegistration {
                 mate,
                 reference,
@@ -130,6 +248,10 @@ impl fmt::Display for RevoluteChainError {
             Self::UnsatisfiedMate { mate } => write!(
                 formatter,
                 "evaluated placement does not satisfy mate {mate}"
+            ),
+            Self::UnsatisfiedTwist { mate } => write!(
+                formatter,
+                "measured twist for mate {mate} does not match the coordinate"
             ),
         }
     }
@@ -150,14 +272,15 @@ impl Error for RevoluteChainError {
 /// The first endpoint of each revolute is its parent and the second is its
 /// child. Supply a registration and a finite angle for every mate. Each angle
 /// rotates the child's projected registration about the parent's directed
-/// axis with the right-hand rule. Free input placements are validated, then
+/// axis with the right-hand rule. Bounded joints require angles in their
+/// inclusive intervals. Free input placements are validated, then
 /// recomputed from the grounded root and the local attachments. Additional
 /// isolated grounded bodies keep their authored placements.
 ///
 /// # Errors
 ///
 /// Returns a typed error for malformed input, unsupported topology, invalid
-/// registrations or coordinates, or a candidate that cannot satisfy the hard mates.
+/// registrations or coordinates, or a candidate outside the hard-mate or twist tolerances.
 pub fn evaluate_revolute_chain(
     assembly: &MixedAssembly,
     joints: &BTreeMap<MateId, RevoluteChainJoint>,
@@ -194,12 +317,24 @@ pub fn evaluate_revolute_chain(
     }
 
     let mut measured_twists = BTreeMap::new();
+    let mut stops = BTreeMap::new();
     let mut length = assembly.tolerances.linear;
     for (mate, parent, child) in chain {
         let joint = joints.get(&mate).ok_or(MissingJoint { mate })?;
         let &angle = coordinates.get(&mate).ok_or(MissingCoordinate { mate })?;
         if !angle.is_finite() {
             return Err(NonFiniteCoordinate { mate });
+        }
+        if let Some(limits) = joint.limits {
+            if !(-PI < limits.lower && limits.lower < limits.upper && limits.upper < PI) {
+                return Err(InvalidLimits { mate });
+            }
+            if let Some(bound) = limits.outside(angle) {
+                return Err(CoordinateOutOfBounds { mate, bound });
+            }
+            if let Some(stop) = limits.stop(angle) {
+                stops.insert(mate, stop);
+            }
         }
         let attachment = |axis: AxisReference, direction| {
             Attachment::new(axis.origin, axis.direction, direction).ok_or(InvalidRegistration {
@@ -216,7 +351,9 @@ pub fn evaluate_revolute_chain(
             body: child.body,
             error,
         })?;
-        measured_twists.insert(mate, measured_twist(parent_pose, &a, pose, &b));
+        let twist = measured_twist(parent_pose, &a, pose, &b);
+        check_twist(mate, angle, twist, assembly.tolerances.angular)?;
+        measured_twists.insert(mate, twist);
         placements.insert(child.body, pose);
         length = length.max(norm(a.origin)).max(norm(b.origin));
     }
@@ -236,7 +373,102 @@ pub fn evaluate_revolute_chain(
         measured_twists,
         mates,
         freedom,
+        active_drive: None,
+        stops,
     })
+}
+
+impl RevoluteChainLimits {
+    fn outside(self, angle: f64) -> Option<RevoluteChainBound> {
+        if angle < self.lower {
+            Some(RevoluteChainBound::Lower)
+        } else if angle > self.upper {
+            Some(RevoluteChainBound::Upper)
+        } else {
+            None
+        }
+    }
+
+    fn stop(self, angle: f64) -> Option<RevoluteChainStop> {
+        let (bound, inward) = if angle == self.lower {
+            (RevoluteChainBound::Lower, RevoluteChainTravel::Increasing)
+        } else if angle == self.upper {
+            (RevoluteChainBound::Upper, RevoluteChainTravel::Decreasing)
+        } else {
+            return None;
+        };
+        Some(RevoluteChainStop { bound, inward })
+    }
+}
+
+impl RevoluteChainReport {
+    // The session will resolve each request against its accepted report.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn resolve_request(
+        &self,
+        joints: &BTreeMap<MateId, RevoluteChainJoint>,
+        request: RevoluteChainRequest,
+    ) -> Result<RevoluteChainDrive, RevoluteChainError> {
+        use RevoluteChainError::*;
+
+        let RevoluteChainRequest {
+            mate,
+            target,
+            clamp,
+        } = request;
+        let joint = joints.get(&mate).ok_or(UnknownDriveMate { mate })?;
+        if !target.is_finite() {
+            return Err(InvalidTarget { mate });
+        }
+        let (applied, delta) = if let Some(limits) = joint.limits {
+            let applied = match limits.outside(target) {
+                Some(bound) if !clamp => return Err(TargetOutOfBounds { mate, bound }),
+                Some(RevoluteChainBound::Lower) => limits.lower,
+                Some(RevoluteChainBound::Upper) => limits.upper,
+                None => target,
+            };
+            let accepted = self
+                .coordinates
+                .get(&mate)
+                .ok_or(UnknownDriveMate { mate })?;
+            (applied, applied - accepted)
+        } else {
+            if !(-PI..=PI).contains(&target) {
+                return Err(InvalidTarget { mate });
+            }
+            let &phase = self
+                .measured_twists
+                .get(&mate)
+                .ok_or(UnknownDriveMate { mate })?;
+            let delta = chart_offset(phase, target).ok_or(AmbiguousHalfTurn { mate })?;
+            (target, delta)
+        };
+        Ok(RevoluteChainDrive {
+            mate,
+            requested: target,
+            applied,
+            clamped: applied != target,
+            delta,
+        })
+    }
+}
+
+fn check_twist(
+    mate: MateId,
+    coordinate: f64,
+    measured: f64,
+    tolerance: f64,
+) -> Result<(), RevoluteChainError> {
+    let expected = if (-PI..=PI).contains(&coordinate) {
+        coordinate
+    } else {
+        libm::atan2(libm::sin(coordinate), libm::cos(coordinate))
+    };
+    if principal(measured - expected).abs() <= tolerance {
+        Ok(())
+    } else {
+        Err(RevoluteChainError::UnsatisfiedTwist { mate })
+    }
 }
 
 fn ordered_chain(
@@ -472,6 +704,201 @@ mod tests {
                 rotation_columns: [NEG_Z, Y, X],
             },
         );
+    }
+
+    #[test]
+    fn resolves_both_bounds_in_exact_coordinate_space() {
+        use RevoluteChainBound::{Lower, Upper};
+        use RevoluteChainError::{CoordinateOutOfBounds, TargetOutOfBounds};
+        use RevoluteChainTravel::{Decreasing, Increasing};
+
+        let (assembly, mut joints, mut coordinates) = offset_chain();
+        let limits = RevoluteChainLimits {
+            lower: -FRAC_PI_2,
+            upper: FRAC_PI_2,
+        };
+        joints.get_mut(&200).unwrap().limits = Some(limits);
+        coordinates.insert(200, 0.0);
+        let start = evaluate_revolute_chain(&assembly, &joints, &coordinates).unwrap();
+        assert!(start.stops.is_empty());
+        assert_eq!(start.active_drive, None);
+        let resolve = |target, clamp| {
+            start.resolve_request(
+                &joints,
+                RevoluteChainRequest {
+                    mate: 200,
+                    target,
+                    clamp,
+                },
+            )
+        };
+
+        for (sign, bound, inward) in [(-1.0, Lower, Increasing), (1.0, Upper, Decreasing)] {
+            let endpoint = sign * FRAC_PI_2;
+            let inside = sign * f64::from_bits(FRAC_PI_2.to_bits() - 1);
+            let outside = sign * f64::from_bits(FRAC_PI_2.to_bits() + 1);
+            let stop = RevoluteChainStop { bound, inward };
+            for clamp in [false, true] {
+                for (target, expected_stop) in [(inside, None), (endpoint, Some(&stop))] {
+                    let drive = resolve(target, clamp).unwrap();
+                    assert_eq!(
+                        drive,
+                        RevoluteChainDrive {
+                            mate: 200,
+                            requested: target,
+                            applied: target,
+                            clamped: false,
+                            delta: target,
+                        }
+                    );
+                    coordinates.insert(200, drive.applied);
+                    let report = evaluate_revolute_chain(&assembly, &joints, &coordinates).unwrap();
+                    assert_eq!(report.coordinates[&200], target);
+                    assert_eq!(report.stops.get(&200), expected_stop);
+                    assert_eq!(report.stops.len(), usize::from(expected_stop.is_some()));
+                    assert!((report.measured_twists[&200] - target).abs() <= TOLERANCE);
+                    assert_eq!(report.freedom, start.freedom);
+                }
+            }
+            coordinates.insert(200, outside);
+            assert_eq!(
+                evaluate_revolute_chain(&assembly, &joints, &coordinates),
+                Err(CoordinateOutOfBounds { mate: 200, bound })
+            );
+            for target in [outside, sign * (2.0 * PI / 3.0), sign * f64::MAX] {
+                assert_eq!(
+                    resolve(target, false),
+                    Err(TargetOutOfBounds { mate: 200, bound })
+                );
+                let drive = resolve(target, true).unwrap();
+                assert_eq!(drive.applied, endpoint);
+                assert_eq!(drive.requested, target);
+                assert!(drive.clamped);
+                assert_eq!(drive.delta, endpoint);
+            }
+        }
+    }
+
+    #[test]
+    fn validates_limits_and_uses_the_bounded_interval_for_long_travel() {
+        let (assembly, mut joints, mut coordinates) = offset_chain();
+        for (lower, upper) in [
+            (-PI, FRAC_PI_2),
+            (-FRAC_PI_2, PI),
+            (-0.0, 0.0),
+            (FRAC_PI_2, -FRAC_PI_2),
+            (f64::NEG_INFINITY, FRAC_PI_2),
+            (-FRAC_PI_2, f64::INFINITY),
+            (f64::NAN, FRAC_PI_2),
+            (-FRAC_PI_2, f64::NAN),
+        ] {
+            joints.get_mut(&200).unwrap().limits = Some(RevoluteChainLimits { lower, upper });
+            assert_eq!(
+                evaluate_revolute_chain(&assembly, &joints, &coordinates),
+                Err(RevoluteChainError::InvalidLimits { mate: 200 })
+            );
+        }
+        let edge = f64::from_bits(PI.to_bits() - 1);
+        joints.get_mut(&200).unwrap().limits = Some(RevoluteChainLimits {
+            lower: -edge,
+            upper: edge,
+        });
+        for (from, target) in [
+            (-edge, edge),
+            (edge, -edge),
+            (-FRAC_PI_2, FRAC_PI_2),
+            (FRAC_PI_2, -FRAC_PI_2),
+        ] {
+            coordinates.insert(200, from);
+            let start = evaluate_revolute_chain(&assembly, &joints, &coordinates).unwrap();
+            let drive = start
+                .resolve_request(
+                    &joints,
+                    RevoluteChainRequest {
+                        mate: 200,
+                        target,
+                        clamp: false,
+                    },
+                )
+                .unwrap();
+            assert_eq!(drive.applied, target);
+            assert_eq!(drive.delta, target - from);
+            assert!(!drive.clamped);
+        }
+    }
+
+    #[test]
+    fn checks_measured_twist_with_circular_tolerance_at_a_bound() {
+        let tolerance = 0.5_f64.powi(28);
+        for sign in [-1.0, 1.0] {
+            let bound = sign * FRAC_PI_2;
+            let measured_outside = bound + sign * tolerance;
+            assert_eq!(check_twist(200, bound, measured_outside, tolerance), Ok(()));
+            assert_eq!(
+                check_twist(200, bound, bound + sign * 2.0 * tolerance, tolerance),
+                Err(RevoluteChainError::UnsatisfiedTwist { mate: 200 })
+            );
+            let near_seam = sign * (PI - tolerance / 4.0);
+            assert_eq!(check_twist(200, near_seam, -near_seam, tolerance), Ok(()));
+        }
+    }
+
+    #[test]
+    fn resolves_unbounded_targets_in_the_shaft_chart() {
+        use RevoluteChainError::{AmbiguousHalfTurn, InvalidTarget, UnknownDriveMate};
+        let (assembly, joints, mut coordinates) = offset_chain();
+        let before_wrap = 7.0 * PI / 8.0;
+        for (from, target, expected_delta) in [
+            (before_wrap, -before_wrap, FRAC_PI_4),
+            (-before_wrap, before_wrap, -FRAC_PI_4),
+            (PI, -PI, 0.0),
+        ] {
+            coordinates.insert(200, from);
+            let start = evaluate_revolute_chain(&assembly, &joints, &coordinates).unwrap();
+            let drive = start
+                .resolve_request(
+                    &joints,
+                    RevoluteChainRequest {
+                        mate: 200,
+                        target,
+                        clamp: true,
+                    },
+                )
+                .unwrap();
+            assert!((drive.delta - expected_delta).abs() <= 1e-14);
+            assert_eq!(drive.applied, target);
+            assert!(!drive.clamped);
+        }
+
+        coordinates.insert(200, 0.0);
+        let start = evaluate_revolute_chain(&assembly, &joints, &coordinates).unwrap();
+        let resolve = |mate, target| {
+            start.resolve_request(
+                &joints,
+                RevoluteChainRequest {
+                    mate,
+                    target,
+                    clamp: true,
+                },
+            )
+        };
+        for target in [PI, -PI, PI - 0.5e-12, -PI + 0.5e-12] {
+            assert_eq!(resolve(200, target), Err(AmbiguousHalfTurn { mate: 200 }));
+        }
+        assert!(resolve(200, PI - 2e-12).is_ok());
+        assert!(resolve(200, FRAC_PI_4).is_ok());
+        for target in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 4.0, -4.0] {
+            assert_eq!(resolve(200, target), Err(InvalidTarget { mate: 200 }));
+        }
+        assert_eq!(resolve(300, 0.0), Err(UnknownDriveMate { mate: 300 }));
+
+        for angle in [3.0 * PI, f64::MAX] {
+            coordinates.insert(200, angle);
+            let report = evaluate_revolute_chain(&assembly, &joints, &coordinates).unwrap();
+            assert_eq!(report.coordinates[&200], angle);
+            assert!((-PI..=PI).contains(&report.measured_twists[&200]));
+            assert!(report.stops.is_empty());
+        }
     }
 
     #[test]
@@ -745,6 +1172,7 @@ mod tests {
                 RevoluteChainJoint {
                     parent_direction: [2.0, 1.0, 0.0],
                     child_direction: Y,
+                    limits: None,
                 },
             ),
             (
@@ -752,6 +1180,7 @@ mod tests {
                 RevoluteChainJoint {
                     parent_direction: Z,
                     child_direction: X,
+                    limits: None,
                 },
             ),
         ]);

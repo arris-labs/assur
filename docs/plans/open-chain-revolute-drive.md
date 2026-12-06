@@ -79,7 +79,7 @@ Cycle closure is a separate review against the charter.
   twist and freedom assertions for direct evaluation and the width edit.
   Check `cargo test --locked -p assur --lib revolute_chain` and
   `cargo test --locked -p assur-check --test revolute_chain`.
-- [ ] Step 3 **[3]** — Settle bounded and unbounded angle semantics before
+- [x] Step 3 **[3]** — Settle bounded and unbounded angle semantics before
   wiring them into the session. Reuse the principal nearest-arc and
   half-turn behavior of ADR 0005 for unbounded drives. Start from ordered
   finite intervals strictly inside the principal seam for bounded drives,
