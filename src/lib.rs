@@ -1,6 +1,15 @@
 //! Rigid-body assembly constraints for CAD and kinematics.
 
+#![forbid(unsafe_code)]
+
 use std::{error::Error, fmt};
+
+mod model;
+
+pub use model::{
+    Assembly, AxisReference, Body, BodyId, ConcentricMate, MateId, Placements, Pose, PoseError,
+    ReferenceId, Tolerances, ValidationError,
+};
 
 #[cfg(feature = "python")]
 mod python;

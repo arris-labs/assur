@@ -9,6 +9,10 @@ documentation = "https://docs.rs/assur"
 readme = "README.md"
 include = ["/src/", "/README.md", "/LICENSE-*", "/pyproject.toml", "/assur.pyi"]
 
+[workspace]
+members = ["crates/assur-check"]
+resolver = "3"
+
 [lib]
 crate-type = ["rlib", "cdylib"]
 

@@ -1,0 +1,16 @@
+[package]
+name = "assur-check"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Independent geometric checks for Assur assembly placements"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+assur = { path = "../..", default-features = false }
+libm = { version = "0.2", default-features = false }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

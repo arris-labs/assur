@@ -3,5 +3,8 @@
 Add numbered ADRs here as decisions land. Each records the question, worked
 fixture, chosen contract, alternatives and consequences.
 
+- [0001. Rigid pose representation and canonical bytes](0001-rigid-poses.md)
+- [0002. Independent assembly checker](0002-independent-checker.md)
+
 The [kickoff questions](../../SEED.md#9-decisions-at-kickoff) cover pose
 representation, scaling and rank, conflict attribution and branch policy.
