@@ -1,0 +1,236 @@
+# Plan — cycle-2-consumer-trace
+
+- **Started** 2026-12-06
+- **Milestone** [Cycle 2 consumer integration](../ROADMAP.md#consumer-integration)
+- **Origin** [Cycle 2 charter acceptance](../../SEED.md#cycle-2--drive-a-closed-mechanism)
+
+## Goal
+
+Replay one multi-part consumer workflow through a consumer-owned adapter.
+Capture a drag, a drive to an authored travel limit, release, a reference
+edit and the next solve. Use the consumer's placements as the reference
+result. Show which operations Assur can perform through its shipped
+entry points and identify the first operation that needs a new contract,
+if any. A complete replay can go to `/close-cycle 2`.
+
+Start with ArriX's [arm document](../../../arrix/tests/docs/arm/document.json)
+at commit `72b6d4495e48f9fbb0e2962377d05734237c109d`. Its bracket, servo
+and horn form a grounded two-revolute chain. The saved hinge has a
+±90° bound and the horn spin starts at 30°. ArriX already defines the
+drag, clamp and commit behavior. Its existing forward kinematics
+provides an independent reference for the adapter replay.
+[Arm assembly](../../../arrix/tests/docs/arm/assemblies/6NDZZ2CNWB0X9.json)
+· [ArriX drag agreement](../../../arrix/docs/adr/0030-assemblies-in-the-app.md)
+
+## Non-goals
+
+A general drag API, authored bounds in Assur's data model, caller branch
+hints, general conflict attribution, a production ArriX dependency or
+changes to either application's saved records.
+
+## Design deltas
+
+- Use `MixedAssembly` with directed revolute attachments, `solve_mixed`
+  and `assur_check::check_mixed` for the hard-mate baseline. The arm is
+  an open chain. Its hinge target requires separate verification
+  because the revolute equations leave twist free. The slider-crank
+  session requires an inline closed loop. Record the distinction
+  between solving an operation from its previous accepted pose and
+  checking a pose proposed by ArriX.
+- Keep reference resolution, units conversion, stable ID mapping,
+  gesture interpretation and document updates in the consumer adapter.
+  ArriX's existing clamp is the bound oracle. An Assur drive verdict
+  must come from an Assur entry point. Capture plain body-local
+  geometry, placements and operation records for the kernel-free
+  replay. The capture is a development fixture.
+- This plan uses the existing Rust and Python contracts. It adds no
+  public types, signatures, migrations or ADR. Route any required
+  public decision through the [open interaction idea](../ideas/slider-crank-drive.md#decision-for-the-human)
+  with the reduced failing operation and its expected result.
+  [Ownership](../../SEED.md#3-the-assembly-boundary) ·
+  [Joint contract](../adr/0008-revolute-and-slider-joints.md) ·
+  [Session contract](../adr/0009-slider-crank-drive.md)
+
+## Steps
+
+- [x] Step 1 **[2]** — Confirm the arm can supply the entire gesture and
+  edit sequence at a pinned ArriX revision. Run the existing ArriX
+  checks below. Add an ArriX-owned development capture command for the
+  arm using its drag value, clamp and release path plus document
+  evaluation. Use the existing visual scenario if the gesture cannot
+  be captured through the headless seam. Record ordered requested and
+  applied coordinates, resolved local frames, preview and committed
+  poses, and the edited reference from the same document. Run the
+  capture twice and compare the non-timing records. If the sequence
+  cannot be captured, record the missing operation and stop here.
+- [ ] Step 2 **[2]** — Add the captured analytic records at
+  `tests/fixtures/cycle-2-consumer-trace.json` and a Rust integration
+  test at `crates/assur-check/tests/consumer_trace.rs`. Freeze the ID
+  map, expected poses and tolerances against the ArriX reference
+  results before running Assur. Check every accepted consumer pose
+  independently. Move body 20 and body 30 together by 0.1 mm
+  perpendicular to hinge 200 so the checker must reject 200 while
+  accepting 201. Run the focused Rust command below without ArriX.
+- [ ] Step 3 **[2]** — Run the recorded operations through the adapter
+  and shipped Assur entry points. Start the reference-edit batch
+  solve from released placements using the newly resolved geometry.
+  Compare the result to the recorded post-edit pose and check the
+  hard mates independently. For drag, drive and release, log the
+  invoked entry point, starting pose, target, accepted pose, active
+  bound and allowed direction, retry behavior and discrepancies.
+  Compare the bound and branch assertions below. If an operation
+  cannot be expressed or verified, preserve a focused reproduction
+  of the first gap, record the successful operations, and leave the
+  integration gate open. Extend the existing interaction idea if a
+  product or API decision is needed. A reduced gap replay should
+  reproduce the observed behavior and state the desired behavior.
+- [ ] Step 4 **[2]** — Re-run the pinned adapter and kernel-free Rust
+  replay and record their commands, revisions and verdicts. If the
+  replay exercises the full interaction contract, add its supported
+  public path to the installed-wheel replay in
+  `tests/python/test_consumer_trace.py` and add the canonical
+  deterministic records to the existing native/Wasm replay. Run
+  the checks below. If the result is a baseline plus a gap, record
+  the first missing operation and its reproduction for the next
+  decision. Keep timing outside canonical comparisons.
+
+## Acceptance
+
+Use the following IDs in the adapter's Assur records and retain a
+reverse map to ArriX component paths, joint IDs and anchor endpoints.
+
+| Assur IDs | ArriX records |
+| --- | --- |
+| Body 10 | Grounded bracket `C4VR764XTFX0Z` |
+| Body 20 | Servo `FEJ0R7MAVP776` |
+| Body 30 | Horn `4GM777SG0Q2K8` |
+| Bodies 40, 50, 60 | Grounded vendor `ACF5C6ZNQV1MW`, left screw `D3R8R4JY3BKPH`, right screw `1FQK0FQ03Z16X` |
+| Mate 200, references 2000 and 2001 | Hinge `0G7W8ZGKFDKEV`, parent then child |
+| Mate 201, references 2010 and 2011 | Spin `0M0FHYS0BH8QE`, parent then child |
+
+- Record positions in metres and angles in radians. Use inclusive
+  tolerances of `1e-8 m` for joint gaps and placement comparisons
+  and `1e-8 rad` for axis and orientation comparisons. If capture
+  cannot support these bounds, record the measured discrepancy and
+  its source before changing any expected value. Check proper
+  rotations, identical grounded poses, all reported body and mate
+  IDs, mate order `[200, 201]`, and the independent checker verdict.
+  The regular hard-mate system has rank 10 across 12 free-body
+  columns, mechanism DoF 2 and zero DoF for each grounded body.
+- Record ordered hinge targets `0`, `π/4`, `π/2` and a raw
+  request of `2π/3` that clamps to the authored upper bound
+  `π/2`. Check the applied bound, that inward motion remains
+  available, and that accepted hinge and horn coordinates follow the
+  recorded continuation. Keep the horn's commanded spin at `π/6`.
+  Compare each applied pose to the consumer reference. If a
+  solver request rejects, compare the complete accepted report and
+  retry a smaller inward request from that report.
+- Check that release commits the consumer's last preview once and
+  preserves all accepted placements. If Assur represents the
+  temporary drive, verify that release clears it and restores the
+  hard-mate freedom. Change bracket width `w` from 40 to 50 mm
+  with the accepted hinge angle held. Re-resolve the parent anchor
+  of 200 under reference 2000. The width edit should move the bore,
+  servo and horn by `(+0.010, 0, 0) m` in the fixture's world
+  frame, retaining their release orientations. Check this
+  prediction against the consumer capture before using it as a solve
+  assertion. Check both mates against the edited geometry and verify
+  the final hinge and spin coordinates separately from the hard fit.
+  [ArriX width-edit baseline](../../../arrix/crates/arrix-cli/tests/c2_m1.rs)
+- Record each operation's outcome, solve budget and elapsed solve
+  time separately from adapter extraction and application. Record
+  build profile and machine details. Count trials only where the
+  entry point exposes them. The trace establishes cost evidence.
+- The integration gate requires an Assur-backed drag and drive,
+  observed travel-limit behavior, release and a checked solve after
+  the reference edit. ArriX forward kinematics alone establishes
+  the expected poses for that gate. An independently verified
+  baseline with a reduced gap can complete this evidence plan
+  while the Cycle 2 integration gate remains open.
+
+Run the existing ArriX seams from the Assur repo root. Step 1 records
+the new pinned capture command alongside them.
+
+```sh
+cargo test --locked --manifest-path ../arrix/Cargo.toml -p arrix-app --lib a_trial_stays_inside_the_limits
+cargo test --locked --manifest-path ../arrix/Cargo.toml -p arrix-cli --test c2_m1 the_servo_follows_its_joint_and_the_plates_width
+cargo test --locked --manifest-path ../arrix/Cargo.toml -p arrix-cli --test c2_m2_fk
+```
+
+Run the Rust replay delivered by Step 2. Run the remaining checks
+when Step 4 adds the complete trace to the shared replays. The
+minimum-Python invocation selects the new module. The shared gate
+also executes the native and Wasm replay.
+
+```sh
+cargo test --locked -p assur-check --test consumer_trace
+ASSUR_CHECK_PYTHON=3.10 tools/check-python.sh -p test_consumer_trace.py
+ASSUR_CHECK_PYTHON=3.13 tools/check.sh
+```
+
+## ArriX capture evidence
+
+Use ArriX `8b5b73876b773208427b58cf1b67f7233a5e84ef` for the capture.
+This development-only commit sits directly on `72b6d4495e48f9fbb0e2962377d05734237c109d`
+and preserves its arm document and lockfile (arm document tree `a9a54a35875349d98fe1700af3e08951ebefa6df`, Arris
+`0.9.1`). The headless capture supplies the prescribed deltas at the
+viewport reader's output, then uses ArriX's drag trial, preview and
+release functions and submits the release and width edit to a local
+session. The captured anchor frames use each component's inverse pose
+on the evaluated assembly-space frames. The arm directory is read-only.
+
+From the Assur repository, the three ArriX commands above passed with
+`../arrix/scripts/heavy` and `-j 6`. Capture twice and compare the trace:
+
+```sh
+for run in a b; do
+  ARRIX_ARM_TRACE_DIR="/tmp/assur-cycle-2-capture-$run" \
+    ../arrix/scripts/heavy cargo test --locked --manifest-path ../arrix/Cargo.toml \
+    -j 6 -p arrix-app --lib joint_drag_capture::capture_arm_drag -- --ignored --exact || exit
+done
+cmp /tmp/assur-cycle-2-capture-a/trace.json /tmp/assur-cycle-2-capture-b/trace.json
+sha256sum /tmp/assur-cycle-2-capture-a/trace.json
+```
+
+The files matched byte for byte with SHA-256
+`e4b27932dd668bbc56c82de66723e6233d7b8e355043dc036962433fa8e16342`.
+The upper-bound preview accepted `π/2` for `2π/3` and release applied
+one command. The committed poses matched the preview within `4e-18 m`
+with identical rotation columns. An inward probe from the released
+pose returned to `π/4` without writing a command. The `w` edit retained
+both coordinates and moved the bore, servo and horn along +X by
+`0.010 m` within `1.1e-14 m`. ArriX's recorded 30° in SI is
+`0.5235987755982988 rad`, within one ULP of Rust's `FRAC_PI_6`.
+The other resolved endpoints changed by floating-point roundoff when
+transformed back to component space.
+
+Each output directory has a separate `timing.json`. On Ubuntu 24.04.5
+(Linux 7.0.0-44-generic, x86-64, Ryzen 9 7950X) with Rust 1.99.0
+(`b940084d7`) and ArriX's optimized dev/test profile, preview calls took
+2.64–9.93 μs. Release took 1.97–1.99 ms and the width edit 354–362 ms
+from submission through the session's finished event. These wall times
+cover session evaluation. The trace uses ArriX's deterministic forward
+kinematics, which has no iterative solve budget or trial count.
+
+ArriX verification also passed the default and all-features workspace
+suites (1,392 and 1,426 tests), doctests, the Wasm and web builds, Wasm
+tests, both Rust plugin workspace checks and the gate self-test. The
+all-features stage passed on retry after an intermittent generation-zero
+event-order failure and a disk-space failure in the plugin-copy test.
+
+## Docs to update on completion
+
+Record capture provenance, exact commands, covered operations and any
+open gate under [Consumer integration](../ROADMAP.md#consumer-integration).
+Update the current state in [AGENTS.md](../../AGENTS.md) when cycle
+acceptance changes. Use `/close-cycle 2` when the shared acceptance has
+evidence for the entire sequence.
+
+## Open questions
+
+- ⚠ OPEN — The Assur maintainer settles any drag, limit or branch
+  contract raised by Step 3 using the reproduced operation.
+  [Interaction idea](../ideas/slider-crank-drive.md#decision-for-the-human)
+- ⚠ OPEN — General conflict and redundancy attribution remains with
+  the Assur maintainer pending a mixed-measurement fixture.
+  [Starting-slice idea](../ideas/start-with-concentric-solve.md#decision-for-the-human)
