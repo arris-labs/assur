@@ -65,6 +65,8 @@ def make_assembly(records, shoulder, units_per_metre, edits=()):
 
 class ShoulderTests(unittest.TestCase):
     def test_attribution(self):
+        self.assertEqual(int(SolveOutcome.Satisfied), 0)
+        self.assertEqual(int(SolveOutcome.Inconclusive), 1)
         for scale in (1, 1000):
             shoulder = read_shoulder()
             for edit in shoulder["edits"]:

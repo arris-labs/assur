@@ -322,8 +322,8 @@ impl PyShaftSpinSession {
 #[derive(Clone, Copy, PartialEq)]
 enum PySolveOutcome {
     Satisfied,
-    Conflict,
     Inconclusive,
+    Conflict,
 }
 
 #[pyclass(name = "SolveReport", frozen, get_all, module = "assur")]
