@@ -1,6 +1,7 @@
 # Idea: shaft-spin-contract
 
-- Status: Accepted. Contract for the [shaft spin plan](../plans/shaft-spin-drive.md).
+- Status: Accepted and implemented. See the [drive contract](../adr/0005-shaft-spin-drive.md)
+  and [shaft spin verification](../ROADMAP.md#shaft-spin-drive-verification).
 - Raised: 2026-12-06
 - Prompt (verbatim from the human): "$plan next thing"
 
@@ -42,7 +43,6 @@ with intermediate targets. A failed trial preserves the active target
 and accepted pose. The session reports the principal angle and the
 caller can track full turns from successive accepted steps. Releasing
 clears the active target and leaves the pose available for a later drive.
-This is the six-step plan linked above.
 
 ### B — Shaft session with an unwrapped angle
 

@@ -11,8 +11,9 @@ on CPython 3.10 and 3.13.
 
 ## Cycle 1 — seat and rotate a shaft
 
-Open. Shaft alignment and shoulder seating are verified. Next, drive spin
-through π/2 and release the drive to restore one degree of freedom.
+Open. Shaft alignment, seating, spin and release are verified. Next,
+attribute redundancy to duplicate shoulder mate 102 and conflict to
+shoulder mates 101 and 103.
 
 | Edit | Expected result |
 | --- | --- |
@@ -103,6 +104,54 @@ digest covers both the concentric and mixed reports in its unit variant.
 | --- | --- |
 | Metres | `84b92c7a07ffb146639eb621c9c17d2e2e1614559c63a3b3183250d30f90fab5` |
 | Millimetres | `1ab9ae3f1ede934401f9d735997b9b203e31ab859fa464009a12aa4359def304` |
+
+### Shaft spin drive verification
+
+At `9ecb28996bbf2dde5706bde529fd48fb5e998c3b`, the seated shaft drove
+through 0, π/8, π/4 and π/2 in metres and millimetres. Each accepted
+step preserved grounded housing 10 and satisfied mates 100 and 101.
+The linear tolerances were `1e-8 m` and `1e-5 mm`, and angular deviations
+and spin error stayed within `1e-8 rad`. The shaft's local +X marker
+reached world `(5, 2, 2)` m within `1e-7 m` or `1e-4 mm`. The drive
+raised rank from 5 to 6 and reduced the shaft and mechanism DoF from 1
+to 0. Release restored rank 5 and 1 DoF at identical canonical placements.
+The tests also drove from the released pose and from the batch solution
+of a displaced, tilted shaft. [Shared fixture](../tests/fixtures/spin.json) ·
+[Drive contract](adr/0005-shaft-spin-drive.md)
+
+A half-turn tie and a zero trial budget preserved the last accepted
+report for retry. The wrap replay measured +π/4 from 7π/8 to −7π/8 and
+−π/4 on the return. The independent checker accepted both hard mates
+at each accepted pose. It assigned a +1 m axial shift to mate 101 and
+a flipped axis to mate 100. An independent marker measurement detected
+the π/2 spin error when the seated rotation replaced the driven rotation.
+The angular tangent row met the `1e-9` central-difference bound at step
+`1e-5` in both units, including a rotated housing and tilted shaft.
+[Angular tests](../src/spin.rs) · [Checker replay](../crates/assur-check/tests/spin.rs)
+
+The following checks passed, including the Rust README examples, the
+Wasm core build, and the Python README examples and 14 tests on wheels
+installed under CPython 3.10.18 and 3.13.14.
+
+```sh
+cargo test --locked -p assur --lib spin
+cargo test --locked -p assur --lib
+cargo test --locked -p assur-check --test spin
+cargo +1.85.0 test --locked --workspace --all-features
+ASSUR_CHECK_PYTHON=3.10 tools/check-python.sh
+tools/check.sh
+```
+
+The [native and Wasm replay](../tools/check-report-parity.sh) matched on
+Wasmtime 50.0.1 with reordered records and equivalent quaternion signs
+and signed zeros. Each digest includes the batch reports and the spin
+initialization, accepted steps, rejected requests, wrap and release.
+The batch prefixes retained the shoulder verification digests above.
+
+| Units | Native and Wasm SHA-256 |
+| --- | --- |
+| Metres | `7e19088551dbc8c3cfefc6994dbde80492e56a80a4d417838bd84ba15c119386` |
+| Millimetres | `a08fed5b94bb573f9c328a354f254aee927e15e5b5ef04b4b29a2082490bb96b` |
 
 ### Cycle acceptance
 

@@ -71,3 +71,46 @@ Mate 101 uses the +Z shoulder plane 12 through `(5, 0, 2)` and the seat
 point 22 at the shaft's local origin. A zero target seats the shaft and
 leaves spin as the single freedom.
 [Shaft acceptance](ROADMAP.md#cycle-1--seat-and-rotate-a-shaft)
+
+## Shaft spin session
+
+`ShaftSpinSession` starts from the supplied placements in a `MixedAssembly`.
+The supported assembly has one grounded housing, one free shaft, a
+same-sense concentric mate and a shoulder distance mate between them. The
+shoulder plane belongs to the housing and its normal is parallel or
+antiparallel to the bore axis. The starting placements must satisfy both
+mates at rank five. Callers can apply a seated `solve_mixed` result before
+creating the session.
+
+`ShaftSpinSpec` names both hard mates by caller ID and supplies one
+body-local direction for each body to define angular zero. Each direction
+must be finite and nonzero. After normalization, the projection normal
+to the body's own axis must have length at least 0.5. The world angle
+evaluation enforces the same bound about the grounded bore. It measures
+the right-handed principal angle between the two projected directions.
+
+`drive_to` takes a target in radians in the closed interval `[-π, π]`.
+Both endpoints represent the same phase. Each step follows the nearest arc
+from the last accepted phase. A step within `1e-12 rad` of a half turn
+requires an intermediate target to choose direction. The report's signed
+angular error is the measured angle minus the target in that step's local
+chart. In the shaft fixture, a quarter turn moves the registered +X
+marker from `(7, 0, 2)` to `(5, 2, 2)` in metres.
+
+`ShaftSpinReport` contains placements and body freedom keyed by ID, sorted
+hard-mate reports, measured `phase`, and optional `target` and
+`angular_error`. A successful drive has rank six and consumes the shaft's
+remaining freedom. `release` clears the target and angular error at the
+existing pose and measures freedom with the two hard mates. The session
+owns the transient target and accepted report. The caller owns the
+authored assembly, persistence and placement updates in its document.
+
+Rust returns `ShaftSpinError` for invalid setup, invalid targets and
+rejected drives. Python uses `ValidationError` for malformed assembly
+records and `ShaftSpinError` for other invalid inputs, with relevant caller
+IDs where applicable. A rejected drive carries a `ShaftSpinRejection`
+reason (`BranchAmbiguity`, `IterationLimit` or `Stalled`). Python exposes
+it on `ShaftSpinRejected.reason`. Rejection preserves placements, phase
+and any active target in the last accepted report.
+[Drive contract](adr/0005-shaft-spin-drive.md) · [Rust API](../src/solve/shaft_spin.rs) ·
+[Python type stub](../assur.pyi)

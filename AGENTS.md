@@ -25,6 +25,8 @@ for the current design and work.
 
 Rust and Python expose `coincident_point_translation(fixed, moving)` and
 batch solving for same-sense concentric and signed point-to-plane distance
-mates. The `assur-check` crate independently measures candidate placements.
-The [roadmap](docs/ROADMAP.md) records verified shaft alignment and seating.
-The next Cycle 1 edit drives shaft spin through a quarter turn and releases it.
+mates. `ShaftSpinSession` drives and releases a seated shaft. The
+`assur-check` crate independently measures candidate placements. The
+[roadmap](docs/ROADMAP.md) records verified alignment, seating, spin and
+release. The next Cycle 1 edits cover redundant mate 102 and conflicting
+mate 103.
