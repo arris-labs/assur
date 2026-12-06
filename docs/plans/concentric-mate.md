@@ -47,6 +47,12 @@ bits for the deviations and positive zeros. The zero-budget replay adds mate
 Both targets produced matching SHA-256 digests in metres and millimetres
 with Wasmtime 50.0.4. The shared gate now executes the comparison.
 
+Step 5 exposes the assembly records as read-only Python classes and
+calls the Rust solver through `solve(assembly, *, max_iterations=None)`.
+The report exposes a typed outcome and an optional inconclusive reason.
+Malformed assembly records raise `ValidationError`, a `ValueError`
+subclass that exposes the validation kind and any associated caller IDs.
+
 ## Steps
 
 - [x] Step 1 **[2]** — Define the minimal assembly and pose records and
@@ -75,7 +81,7 @@ with Wasmtime 50.0.4. The shared gate now executes the comparison.
   `tools/check-report-parity.sh` for the executed digest comparison, run it
   in the shared gate and install Wasmtime and the `wasm32-wasip1` target in
   the release verification job. Document the prerequisites in the Git rules.
-- [ ] Step 5 **[2]** — Bind the same batch solve in PyO3 and extend
+- [x] Step 5 **[2]** — Bind the same batch solve in PyO3 and extend
   `assur.pyi`. Add `tests/python/test_concentric.py` to replay the shared
   fixture against the installed wheel and check the same IDs, outcomes and
   expected geometry and mobility. Run `ASSUR_CHECK_PYTHON=3.10 tools/check-python.sh`

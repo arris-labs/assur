@@ -6,6 +6,8 @@
   same-sense concentric mates, with typed input validation.
 - Added Rust batch solving for concentric mates with geometric measurements,
   local freedom at satisfied poses and a typed inconclusive outcome.
+- Exposed the concentric batch solver in Python with typed assembly records,
+  solve reports and validation errors.
 
 ## 0.1.0
 

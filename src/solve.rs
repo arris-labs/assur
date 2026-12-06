@@ -30,6 +30,7 @@ pub enum SolveOutcome {
     Inconclusive(InconclusiveReason),
 }
 
+#[cfg_attr(feature = "python", pyo3::pyclass(eq, frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InconclusiveReason {
     /// The trial budget elapsed with at least one unconverged mate.
@@ -49,6 +50,7 @@ pub struct SolveReport {
     pub freedom: Option<FreedomReport>,
 }
 
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MateReport {
     pub mate: MateId,
@@ -64,6 +66,7 @@ pub struct MateReport {
     pub satisfied: bool,
 }
 
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FreedomReport {
     /// Numerical rank of the scaled equality Jacobian.

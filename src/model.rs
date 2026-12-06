@@ -9,6 +9,7 @@ pub type MateId = u64;
 pub type Placements = BTreeMap<BodyId, Pose>;
 
 /// A local-to-world rigid placement, `R p + t`.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     /// Translation in the assembly's length units.
@@ -69,6 +70,7 @@ impl Pose {
     }
 }
 
+#[cfg_attr(feature = "python", pyo3::pyclass(eq, frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PoseError {
     NonFiniteTranslation,
@@ -88,6 +90,7 @@ impl fmt::Display for PoseError {
 
 impl Error for PoseError {}
 
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body {
     pub id: BodyId,
@@ -96,6 +99,7 @@ pub struct Body {
 }
 
 /// A directed line in its owning body's coordinate frame.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AxisReference {
     pub id: ReferenceId,
@@ -106,6 +110,7 @@ pub struct AxisReference {
 }
 
 /// Require two directed axes to lie on the same line and point the same way.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ConcentricMate {
     pub id: MateId,
@@ -113,6 +118,7 @@ pub struct ConcentricMate {
     pub reference_b: ReferenceId,
 }
 
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tolerances {
     /// Positive, finite distance in the assembly's length units.
@@ -121,6 +127,7 @@ pub struct Tolerances {
     pub angular: f64,
 }
 
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Assembly {
     pub bodies: Vec<Body>,
