@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+git diff --cached --check
+if ! git diff --cached --quiet -- '*.rs' Cargo.toml; then
+    staged_tree=$(mktemp -d)
+    trap 'rm -rf "$staged_tree"' EXIT
+    trap 'exit 1' HUP INT TERM
+    git checkout-index --all --prefix="$staged_tree/"
+    (cd "$staged_tree" && cargo fmt --all -- --check)
+fi
