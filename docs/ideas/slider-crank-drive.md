@@ -149,6 +149,35 @@ has zero first-order change along the crank's allowed motion. Describe
   branch hints when a [consumer trace](../ROADMAP.md#consumer-integration)
   exercises those operations.
 
+### Arm trace follow-up
+
+The [reduced arm replay](../../crates/assur-check/tests/consumer_trace.rs)
+retains the bracket, servo and horn with revolutes 200 and 201. From the
+accepted `0` hinge and `π/6` horn spin, request `π/4` at hinge 200. The
+expected preview matches the recorded ArriX pose and keeps mate 201 at
+`π/6`. The independent checker accepts both desired hard fits. The
+shipped slider-crank and shaft sessions reject the arm's joint kinds at
+construction, and the batch solve from the previous fitted pose leaves
+the hinge at `0`. The first gap is an open-chain drive for a revolute.
+
+The same trace requests `2π/3` with an authored upper bound of `π/2`,
+releases at `π/2`, and confirms that decreasing the hinge to `π/4` is
+available. ArriX verifies these interactions and commits the last preview
+once. After the bracket edit, Assur can solve the edited hard mates from
+release but drifts to `1.5987619175 rad` at the hinge and `0.4909434291 rad`
+at the horn. The recorded result preserves `π/2` and `π/6`. An Assur drive
+would need a way to express the retained coordinate when another joint
+moves or the resolved geometry changes.
+[Operation evidence](../ROADMAP.md#consumer-integration)
+
+⚠ OPEN: The Assur maintainer decides whether to add an open-chain
+revolute drive, how to express the unchanged horn coordinate, and
+whether the caller or session applies authored stops and reports the
+allowed direction. Use the `π/4` preview as the first acceptance case.
+Then replay the clamp, inward continuation, release and edited reference
+with the same pose and coordinate tolerances. The arm is regular through
+this range and provides no evidence for a new branch-hint contract.
+
 ## Decision
 
 1. **Approve option A for Cycle 2?** "I approve"

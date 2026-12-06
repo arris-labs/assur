@@ -1,10 +1,12 @@
 use assur::{
     AxisReference, Body, BodyId, Mate, MateId, MixedAssembly, Placements, Pose, Reference,
-    ReferenceId, RevoluteMate, Tolerances,
+    ReferenceId, RevoluteMate, ShaftSpinError, ShaftSpinSession, ShaftSpinSpec, SliderCrankError,
+    SliderCrankSession, SliderCrankSpec, SolveOptions, SolveOutcome, Tolerances, solve_mixed,
 };
 use assur_check::{MixedCheckReport, check_mixed};
 use serde::Deserialize;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, PI, SQRT_2};
+use std::time::Instant;
 
 const TRACE: &str = include_str!("../../../tests/fixtures/cycle-2-consumer-trace.json");
 const TOLERANCES: Tolerances = Tolerances {
@@ -175,6 +177,222 @@ fn moving_the_servo_and_horn_together_only_breaks_the_hinge() {
     assert!(spin.angular_deviation.unwrap() <= TOLERANCES.angular);
 }
 
+#[test]
+fn batch_checks_consumer_proposed_placements() {
+    let capture = capture();
+    let operations = capture
+        .operations
+        .iter()
+        .zip([
+            "zero preview",
+            "π/4 preview",
+            "π/2 preview",
+            "clamped preview",
+            "release",
+            "inward preview",
+            "edited placement",
+        ])
+        .map(|(operation, label)| {
+            let mates = match &operation.kind {
+                OperationKind::EditWidthAndEvaluate { mates, .. } => mates.as_ref(),
+                _ => &capture.initial.mates,
+            };
+            (label, &operation.sample, mates)
+        });
+    let initial = ("initial", &capture.initial.sample, &capture.initial.mates);
+    for (label, sample, mates) in std::iter::once(initial).chain(operations) {
+        let expected = sample.placements();
+        let assembly = capture.assembly_from(mates, &expected);
+        assert_eq!(solve_hard_mates(label, &assembly), expected);
+    }
+}
+
+#[test]
+fn first_moving_preview_requires_an_open_chain_drive() {
+    let capture = capture();
+    let [stationary, moving, ..] = &capture.operations;
+    assert!(
+        matches!(moving.kind, OperationKind::Preview { requested_hinge_rad, active_bound: None }
+        if requested_hinge_rad == FRAC_PI_4)
+    );
+    let mates = &capture.initial.mates;
+    let mut previous = stationary.sample.placements();
+    let mut arm = capture.assembly_from(mates, &previous);
+    // Omit the isolated grounded parts while retaining both arm joints.
+    arm.bodies.retain(|body| matches!(body.id, 10 | 20 | 30));
+    previous.retain(|id, _| matches!(id, 10 | 20 | 30));
+    let mut expected = moving.sample.placements();
+    expected.retain(|id, _| matches!(id, 10 | 20 | 30));
+    assert!(check_mixed(&arm, &expected).unwrap().is_satisfied());
+    assert_coordinate_values(
+        measured_coordinates(mates, &expected),
+        [FRAC_PI_4, FRAC_PI_6],
+    );
+
+    let started = Instant::now();
+    let slider_crank = SliderCrankSession::new(
+        &arm,
+        SliderCrankSpec {
+            crank_mate: 200,
+            slider_mate: 201,
+            ground_direction: mates[0].references[0].local_frame.rotation_columns[0],
+            crank_direction: mates[0].references[1].local_frame.rotation_columns[0],
+        },
+    );
+    let slider_crank_elapsed = started.elapsed();
+    let started = Instant::now();
+    let shaft_spin = ShaftSpinSession::new(
+        &arm,
+        ShaftSpinSpec {
+            concentric_mate: 200,
+            shoulder_mate: 201,
+            bore_direction: mates[0].references[0].local_frame.rotation_columns[0],
+            shaft_direction: mates[0].references[1].local_frame.rotation_columns[0],
+        },
+    );
+    let shaft_spin_elapsed = started.elapsed();
+    assert_eq!(
+        slider_crank.err(),
+        Some(SliderCrankError::ExpectedSliderMate { mate: 201 })
+    );
+    assert_eq!(
+        shaft_spin.err(),
+        Some(ShaftSpinError::ExpectedConcentricMate { mate: 200 })
+    );
+    eprintln!(
+        "π/4 preview setup: SliderCrankSession::new ExpectedSliderMate(201), {slider_crank_elapsed:?}"
+    );
+    eprintln!(
+        "π/4 preview setup: ShaftSpinSession::new ExpectedConcentricMate(200), {shaft_spin_elapsed:?}"
+    );
+
+    let solved = solve_hard_mates("π/4 preview from previous pose, hard mates only", &arm);
+    assert_eq!(solved, previous);
+    let measured = measured_coordinates(mates, &solved);
+    assert_coordinate_values(measured, [0.0, FRAC_PI_6]);
+    assert!((measured[0] - FRAC_PI_4).abs() > TOLERANCES.angular);
+    eprintln!(
+        "π/4 preview coordinates: {measured:?}, consumer {:?}",
+        moving.sample.coordinates_rad
+    );
+    for id in [20, 30] {
+        let (_, angle) = frame_difference(
+            Frame::from_pose(expected[&id]),
+            Frame::from_pose(solved[&id]),
+            [0.0; 3],
+        );
+        assert!(angle > TOLERANCES.angular);
+    }
+}
+
+#[test]
+fn width_edit_fits_hard_mates_but_changes_the_released_coordinates() {
+    let capture = capture();
+    let [.., release, _, edit] = &capture.operations;
+    let OperationKind::EditWidthAndEvaluate { mates, .. } = &edit.kind else {
+        panic!("expected width edit");
+    };
+    let released = release.sample.placements();
+    let expected = edit.sample.placements();
+    let assembly = capture.assembly_from(mates, &released);
+    let solved = solve_hard_mates("width edit from release", &assembly);
+    for id in [20, 30] {
+        let (distance, angle) = frame_difference(
+            Frame::from_pose(expected[&id]),
+            Frame::from_pose(solved[&id]),
+            [0.0; 3],
+        );
+        eprintln!(
+            "width edit body {id}: placement differs from consumer by {distance} m and {angle} rad"
+        );
+        assert!(distance > TOLERANCES.linear);
+        assert!(angle > TOLERANCES.angular);
+    }
+    let coordinates = measured_coordinates(mates, &solved);
+    for (actual, expected) in coordinates.into_iter().zip(edit.sample.coordinates_rad) {
+        assert!((actual - expected).abs() > TOLERANCES.angular);
+    }
+    eprintln!(
+        "width edit coordinates: {coordinates:?}, consumer {:?}",
+        edit.sample.coordinates_rad
+    );
+}
+
+fn solve_hard_mates(operation: &str, assembly: &MixedAssembly) -> Placements {
+    let options = SolveOptions::default();
+    let started = Instant::now();
+    let report = solve_mixed(assembly, options).unwrap();
+    let elapsed = started.elapsed();
+    eprintln!(
+        "{operation}: solve_mixed {:?}, budget {} trials, {:?}",
+        report.outcome, options.max_iterations, elapsed
+    );
+    assert_eq!(report.outcome, SolveOutcome::Satisfied, "{report:?}");
+    let checked = check_mixed(assembly, &report.placements).unwrap();
+    assert_check_ids(&checked);
+    assert!(checked.is_satisfied(), "{operation}: {checked:?}");
+    assert_eq!(
+        report.placements.keys().copied().collect::<Vec<_>>(),
+        assembly
+            .bodies
+            .iter()
+            .map(|body| body.id)
+            .collect::<Vec<_>>()
+    );
+    for body in &assembly.bodies {
+        let pose = report.placements[&body.id];
+        pose.validate().unwrap();
+        if body.grounded {
+            assert_eq!(pose, body.pose);
+        }
+    }
+    assert_eq!(
+        report
+            .mates
+            .iter()
+            .map(|mate| (
+                mate.mate,
+                mate.reference_a,
+                mate.reference_b,
+                mate.body_a,
+                mate.body_b
+            ))
+            .collect::<Vec<_>>(),
+        ENDPOINTS
+    );
+    for mate in &report.mates {
+        assert!(mate.satisfied, "{mate:?}");
+        assert!(
+            mate.linear_deviation.unwrap() <= TOLERANCES.linear,
+            "{mate:?}"
+        );
+        assert!(
+            mate.angular_deviation.unwrap() <= TOLERANCES.angular,
+            "{mate:?}"
+        );
+    }
+    let freedom = report.freedom.as_ref().unwrap();
+    assert_eq!((freedom.rank, freedom.mechanism_dof), (10, 2));
+    assert_eq!(
+        freedom.body_dof,
+        assembly
+            .bodies
+            .iter()
+            .map(|body| (
+                body.id,
+                match body.id {
+                    20 => 1,
+                    30 => 2,
+                    _ => 0,
+                }
+            ))
+            .collect()
+    );
+    assert!(freedom.floating_components.is_empty());
+    eprintln!("{operation}: {checked:?}, {freedom:?}");
+    report.placements
+}
+
 fn assert_sample(assembly: &MixedAssembly, mates: &[CapturedMate; 2], sample: &Sample, hinge: f64) {
     let placements = sample.placements();
     for body in &assembly.bodies {
@@ -196,32 +414,50 @@ fn assert_sample(assembly: &MixedAssembly, mates: &[CapturedMate; 2], sample: &S
     }
 
     // Measure twist from the captured frame bases because revolute fits leave it free.
-    for ((mate, recorded), expected) in mates
-        .iter()
-        .zip(sample.coordinates_rad)
-        .zip([hinge, FRAC_PI_6])
-    {
-        let [[parent_x, parent_y, _], [child_x, ..]] =
-            mate.references.each_ref().map(|reference| {
-                let frame = sample
-                    .poses
-                    .iter()
-                    .find(|body| body.body_id == reference.body_id)
-                    .unwrap()
-                    .pose;
-                reference
-                    .local_frame
-                    .rotation_columns
-                    .map(|column| rotate(frame.rotation_columns, column))
-            });
-        let measured = dot(parent_y, child_x).atan2(dot(parent_x, child_x));
+    for (recorded, expected) in sample.coordinates_rad.into_iter().zip([hinge, FRAC_PI_6]) {
         assert!((recorded - expected).abs() <= TOLERANCES.angular);
+    }
+    let measured = coordinates_from_basis(mates, |id| {
+        sample
+            .poses
+            .iter()
+            .find(|body| body.body_id == id)
+            .unwrap()
+            .pose
+            .rotation_columns
+    });
+    assert_coordinate_values(measured, sample.coordinates_rad);
+}
+
+fn assert_coordinate_values(measured: [f64; 2], recorded: [f64; 2]) {
+    for ((measured, recorded), (mate, ..)) in measured.into_iter().zip(recorded).zip(ENDPOINTS) {
         assert!(
             (measured - recorded).abs() <= TOLERANCES.angular,
-            "mate {}: measured {measured}, recorded {recorded}",
-            mate.mate_id
+            "mate {mate}: measured {measured}, recorded {recorded}"
         );
     }
+}
+
+fn measured_coordinates(mates: &[CapturedMate; 2], placements: &Placements) -> [f64; 2] {
+    coordinates_from_basis(mates, |id| {
+        Frame::from_pose(placements[&id]).rotation_columns
+    })
+}
+
+fn coordinates_from_basis(
+    mates: &[CapturedMate; 2],
+    world_basis: impl Fn(BodyId) -> [[f64; 3]; 3],
+) -> [f64; 2] {
+    mates.each_ref().map(|mate| {
+        let [[parent_x, parent_y, _], [child_x, ..]] =
+            mate.references.each_ref().map(|reference| {
+                let columns = world_basis(reference.body_id);
+                reference.local_frame.rotation_columns.map(|column| {
+                    std::array::from_fn(|i| dot(columns.map(|world| world[i]), column))
+                })
+            });
+        dot(parent_y, child_x).atan2(dot(parent_x, child_x))
+    })
 }
 
 fn assert_check_ids(checked: &MixedCheckReport) {
@@ -270,11 +506,19 @@ fn assert_mate_map(mates: &[CapturedMate; 2], capture: &Capture) {
 }
 
 fn assert_frame_change(before: Frame, after: Frame, displacement: [f64; 3]) {
-    let difference = std::array::from_fn(|i| after.origin[i] - before.origin[i] - displacement[i]);
+    let (distance, angle) = frame_difference(before, after, displacement);
     assert!(
-        dot(difference, difference).sqrt() <= TOLERANCES.linear,
-        "{difference:?}"
+        distance <= TOLERANCES.linear,
+        "translation changed by {distance} m"
     );
+    assert!(
+        angle <= TOLERANCES.angular,
+        "rotation changed by {angle} rad"
+    );
+}
+
+fn frame_difference(before: Frame, after: Frame, displacement: [f64; 3]) -> (f64, f64) {
+    let difference = std::array::from_fn(|i| after.origin[i] - before.origin[i] - displacement[i]);
     // The Frobenius distance between two proper rotations is 2√2 sin(angle / 2).
     let squared_distance = before
         .rotation_columns
@@ -284,14 +528,18 @@ fn assert_frame_change(before: Frame, after: Frame, displacement: [f64; 3]) {
         .map(|(before, after)| (after - before).powi(2))
         .sum::<f64>();
     let angle = 2.0 * (squared_distance.sqrt() / (2.0 * SQRT_2)).asin();
-    assert!(
-        angle <= TOLERANCES.angular,
-        "rotation changed by {angle} rad"
-    );
+    (dot(difference, difference).sqrt(), angle)
 }
 
-fn rotate(columns: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| dot(columns.map(|column| column[i]), vector))
+fn rotate_by_quaternion([w, x, y, z]: [f64; 4], vector: [f64; 3]) -> [f64; 3] {
+    let axis = [x, y, z];
+    let uv = cross(axis, vector);
+    let uuv = cross(axis, uv);
+    std::array::from_fn(|i| vector[i] + 2.0 * (w * uv[i] + uuv[i]))
+}
+
+fn cross([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> [f64; 3] {
+    [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx]
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -313,14 +561,17 @@ struct Capture {
 
 impl Capture {
     fn assembly(&self, mates: &[CapturedMate; 2]) -> MixedAssembly {
-        let initial_placements = self.initial.sample.placements();
+        self.assembly_from(mates, &self.initial.sample.placements())
+    }
+
+    fn assembly_from(&self, mates: &[CapturedMate; 2], placements: &Placements) -> MixedAssembly {
         MixedAssembly {
             bodies: self
                 .body_map
                 .iter()
                 .map(|body| Body {
                     id: body.body_id,
-                    pose: initial_placements[&body.body_id],
+                    pose: placements[&body.body_id],
                     grounded: body.grounded,
                 })
                 .collect(),
@@ -455,17 +706,21 @@ struct Frame {
 }
 
 impl Frame {
+    fn from_pose(pose: Pose) -> Self {
+        Self {
+            origin: pose.translation,
+            rotation_columns: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+                .map(|column| rotate_by_quaternion(pose.rotation, column)),
+        }
+    }
+
     fn assert_proper_rotation(self) {
         let [x, y, z] = self.rotation_columns;
-        let cross = [
-            x[1] * y[2] - x[2] * y[1],
-            x[2] * y[0] - x[0] * y[2],
-            x[0] * y[1] - x[1] * y[0],
-        ];
         for component in [dot(x, x) - 1.0, dot(y, y) - 1.0, dot(x, y)] {
             assert!(component.abs() <= TOLERANCES.angular);
         }
-        let difference = std::array::from_fn(|i| cross[i] - z[i]);
+        let cross_xy = cross(x, y);
+        let difference = std::array::from_fn(|i| cross_xy[i] - z[i]);
         assert!(dot(difference, difference).sqrt() <= TOLERANCES.angular);
     }
 

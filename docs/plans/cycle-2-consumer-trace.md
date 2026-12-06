@@ -71,7 +71,7 @@ changes to either application's saved records.
   independently. Move body 20 and body 30 together by 0.1 mm
   perpendicular to hinge 200 so the checker must reject 200 while
   accepting 201. Run the focused Rust command below without ArriX.
-- [ ] Step 3 **[2]** — Run the recorded operations through the adapter
+- [x] Step 3 **[2]** — Run the recorded operations through the adapter
   and shipped Assur entry points. Start the reference-edit batch
   solve from released placements using the newly resolved geometry.
   Compare the result to the recorded post-edit pose and check the
@@ -231,6 +231,84 @@ pass, including the released and edited placements. An added `0.0001 m`
 world +X translation of both moving bodies leaves spin mate 201
 satisfied and produces a gap at hinge 200. The geometric verdicts come
 from the independent `check_mixed` entry point.
+
+## Shipped Assur replay
+
+Run the [Rust replay](../../crates/assur-check/tests/consumer_trace.rs) with
+`cargo test --locked -p assur-check --test consumer_trace -- --nocapture --test-threads=1`.
+`solve_mixed` preserves each of the eight ArriX-proposed placements exactly
+when given the corresponding geometry and pose as input. Each report has
+both mates satisfied in order `[200, 201]`, rank 10 across 12 free-body
+columns, mechanism DoF 2 and zero DoF for each grounded body. `check_mixed`
+independently accepts each report. The largest linear deviation among these
+poses is `1.64e-17 m`, and the measured axes agree in all eight samples.
+
+The table refers to the full starting and accepted placements by their
+records in the [capture](../../tests/fixtures/cycle-2-consumer-trace.json).
+The previews read the original ArriX document until release. The previous
+accepted preview is the intended starting pose for an Assur continuation.
+The proposal checks pass each ArriX result as the starting placement to
+`solve_mixed` and get that placement back. The target, stop, and commit
+verdicts in these rows come from ArriX.
+
+| Operation | Previous placement | Hinge target | ArriX accepted placement | Active bound and direction | Assur result |
+| --- | --- | --- | --- | --- | --- |
+| First preview | Initial | `0` | Preview 1 at `0` | Interior | Batch accepts proposed pose |
+| First motion | Preview 1 | `π/4` | Preview 2 at `π/4` | Interior | Batch from preview 1 leaves hinge at `0`. Batch accepts proposed preview 2 |
+| Drive to stop | Preview 2 | `π/2` | Preview 3 at `π/2` | Upper, decreasing | Batch accepts proposed pose. Assur has no limit verdict for this chain |
+| Drive past stop | Preview 3 | `2π/3` | Preview 4 clamped to `π/2` | Upper, decreasing | Batch accepts proposed pose. ArriX clamps the raw request |
+| Release | Preview 4 | Commit last preview | Released at `π/2`, one command, same pose within tolerance | Upper still authored | Batch accepts committed pose with DoF 2. There is no Assur drive to clear |
+| Inward probe | Released | `π/4` | Inward preview at `π/4`, no commit | Upper at start, decreasing allowed | Batch accepts proposed pose. ArriX supplies the inward continuation |
+| Width edit | Released | `w = 0.050 m`, hold both angles | Edited pose at `π/2` | ArriX retains upper bound | Batch from release fits edited geometry and changes both angles. Batch accepts proposed edited pose |
+
+The horn command stays at `π/6` throughout the ArriX capture. The first
+missing operation is the move from `0` to `π/4`. The reduced replay keeps
+bodies 10, 20 and 30 and both revolutes. With their authored mate IDs,
+`SliderCrankSession::new` returns `ExpectedSliderMate { mate: 201 }` and
+`ShaftSpinSession::new` returns `ExpectedConcentricMate { mate: 200 }`.
+Neither constructor creates a session, so no drive rejection or retry
+report is available. `solve_mixed` has no target input and returns the
+same fitted starting placements at hinge `0` and spin `π/6`. The recorded
+desired result has hinge `π/4` and horn spin `π/6`, and the independent
+checker accepts both hard mates at that result. The subsequent clamp,
+inward probe and release demonstrate the expected ArriX behavior while
+the Assur interaction gate stays open.
+
+Starting from the released placements after resolving reference 2000,
+`solve_mixed` returns `Satisfied`. The checker measures `1.40e-13 m` and
+`1.90e-12 rad` at hinge 200 and `7.32e-14 m` and `7.24e-13 rad` at spin
+201. The result measures hinge `1.5987619175 rad` and spin `0.4909434291 rad`
+while the consumer retains `π/2` and `π/6`. Body 20 differs from the
+consumer by `0.00039548 m` and `0.02796559 rad`. Body 30 differs by
+`0.00062514 m` and `0.00468976 rad`. Both pose and coordinate discrepancies
+exceed the original `1e-8` tolerances. The test records the discrepancy
+while the independent consumer checks retain the prescribed +X shift,
+orientations and both coordinates.
+
+On Ubuntu 24.04.5 (Linux 7.0.0-44-generic, x86-64, Ryzen 9 7950X) with
+Rust 1.99.0 (`b940084d7`) and Cargo's unoptimized test profile, one serial
+replay measured the following time inside the Assur entry points. These
+timings exclude record extraction, application and the independent
+checker. The two constructor rejections took about 26 and 10 μs,
+respectively, and perform no drive trials. Each batch call has a budget of
+64 trials. `SolveReport` exposes no trial count.
+
+| Batch input | Time (μs) |
+| --- | ---: |
+| Initial | 195 |
+| Preview 1 proposal | 124 |
+| Preview 2 proposal | 124 |
+| Preview 3 proposal | 121 |
+| Preview 4 proposal | 119 |
+| Release proposal | 120 |
+| Inward preview proposal | 122 |
+| Edited placement proposal | 121 |
+| Preview 1 on reduced arm | 150 |
+| Released placements with edited geometry | 352 |
+
+The [interaction idea](../ideas/slider-crank-drive.md#arm-trace-follow-up)
+records the remaining contract decision for the first moving preview and
+the angular drift after the edit.
 
 ## Docs to update on completion
 
