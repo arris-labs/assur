@@ -23,8 +23,8 @@ pub use freedom::{FloatingComponentFreedom, FreedomReport};
 
 pub use revolute_chain::{
     RevoluteChainBound, RevoluteChainDrive, RevoluteChainError, RevoluteChainJoint,
-    RevoluteChainLimits, RevoluteChainReport, RevoluteChainRequest, RevoluteChainStop,
-    RevoluteChainTravel, evaluate_revolute_chain,
+    RevoluteChainLimits, RevoluteChainReport, RevoluteChainRequest, RevoluteChainSession,
+    RevoluteChainStop, RevoluteChainTravel, evaluate_revolute_chain,
 };
 pub use shaft_spin::{
     ShaftSpinError, ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec,

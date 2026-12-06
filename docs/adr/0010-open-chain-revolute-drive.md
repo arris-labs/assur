@@ -216,6 +216,20 @@ unbounded cases exercise signed π/4 travel across the wrap in both
 directions, a guarded half turn and an alternate valid target.
 [Angle tests](../../src/solve/revolute_chain.rs)
 
+## Rust session evidence
+
+The Rust session resolves the static chain once and composes each trial
+from the accepted coordinates with one replacement. Prescribing every
+relative angle determines every free placement from the grounded root,
+so the driven equality rank is six times the number of free bodies.
+The session retains the candidate's hard-mate freedom for release at
+the exact accepted pose. The checker replay compares all full-arm
+samples to the frozen poses, including the width edit at released
+coordinates. A lower-stop fixture also drives the other joint while
+holding the hinge at its limit.
+[Full-arm replay](../../crates/assur-check/tests/consumer_trace.rs) ·
+[Lower-stop fixture](../../crates/assur-check/tests/revolute_chain.rs)
+
 ## ArriX adapter seams
 
 At pinned ArriX revision `8b5b73876b773208427b58cf1b67f7233a5e84ef`,

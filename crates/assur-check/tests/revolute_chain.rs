@@ -1,5 +1,7 @@
 use assur::{
-    MateId, MixedAssembly, RevoluteChainJoint, RevoluteChainReport, evaluate_revolute_chain,
+    MateId, MixedAssembly, RevoluteChainBound, RevoluteChainError, RevoluteChainLimits,
+    RevoluteChainReport, RevoluteChainRequest, RevoluteChainSession, RevoluteChainStop,
+    RevoluteChainTravel, evaluate_revolute_chain,
 };
 use assur_check::check_mixed;
 use std::collections::BTreeMap;
@@ -10,9 +12,111 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6};
 #[path = "support/arm_capture.rs"]
 mod arm_capture;
 use arm_capture::{
-    CapturedMate, ENDPOINTS, Frame, OperationKind, Sample, TOLERANCES, assert_check_ids,
-    assert_coordinate_values, assert_frame_change, capture, measured_coordinates,
+    CapturedMate, Frame, OperationKind, Sample, TOLERANCES, assert_chain_report, assert_check_ids,
+    assert_coordinate_values, assert_frame_change, capture, chain_joints, measured_coordinates,
 };
+
+#[test]
+fn clamps_at_the_lower_stop_and_retries_inward_while_holding_the_horn() {
+    let capture = capture();
+    let mates = &capture.initial.mates;
+    let assembly = capture.assembly(mates);
+    let [lower, upper] = capture.hinge_limits_rad;
+    let mut session = RevoluteChainSession::new(
+        &assembly,
+        &chain_joints(mates, Some(RevoluteChainLimits { lower, upper })),
+        &BTreeMap::from([(200, 0.0), (201, FRAC_PI_6)]),
+    )
+    .unwrap();
+    let request = |target, clamp| RevoluteChainRequest {
+        mate: 200,
+        target,
+        clamp,
+    };
+    let report = session.drive(request(lower, false)).unwrap();
+    let exact = report.active_drive.unwrap();
+    assert_eq!(exact.applied, lower);
+    assert_eq!(exact.delta, lower);
+    assert!(!exact.clamped);
+    let at_stop = report.clone();
+
+    let outside = 4.0 * lower / 3.0;
+    assert_eq!(
+        session.drive(request(outside, false)),
+        Err(RevoluteChainError::TargetOutOfBounds {
+            mate: 200,
+            bound: RevoluteChainBound::Lower,
+        }),
+    );
+    assert_eq!(session.accepted(), &at_stop);
+    let stopped = session.drive(request(outside, true)).unwrap();
+    assert_eq!(stopped.placements, at_stop.placements);
+    let clamped = stopped.active_drive.unwrap();
+    assert!(clamped.clamped);
+    assert_eq!(clamped.requested, outside);
+    assert_eq!(clamped.applied, lower);
+    assert_eq!(clamped.delta, 0.0);
+    assert_eq!(
+        stopped.stops,
+        BTreeMap::from([(
+            200,
+            RevoluteChainStop {
+                bound: RevoluteChainBound::Lower,
+                inward: RevoluteChainTravel::Increasing,
+            }
+        )]),
+    );
+    assert!(
+        check_mixed(&assembly, &stopped.placements)
+            .unwrap()
+            .is_satisfied()
+    );
+    assert_coordinate_values(
+        measured_coordinates(mates, &stopped.placements),
+        [lower, FRAC_PI_6],
+    );
+
+    let at_stop = stopped.clone();
+    let driven_horn = session
+        .drive(RevoluteChainRequest {
+            mate: 201,
+            target: 0.0,
+            clamp: false,
+        })
+        .unwrap();
+    assert_eq!(driven_horn.placements[&20], at_stop.placements[&20]);
+    assert_eq!(driven_horn.stops, at_stop.stops);
+    assert_eq!(
+        driven_horn.coordinates,
+        BTreeMap::from([(200, lower), (201, 0.0)])
+    );
+    assert!(
+        check_mixed(&assembly, &driven_horn.placements)
+            .unwrap()
+            .is_satisfied()
+    );
+    assert_coordinate_values(
+        measured_coordinates(mates, &driven_horn.placements),
+        [lower, 0.0],
+    );
+
+    let inward = session.drive(request(-FRAC_PI_4, false)).unwrap();
+    assert!(inward.stops.is_empty());
+    assert_eq!(inward.active_drive.unwrap().delta, FRAC_PI_4);
+    assert_eq!(
+        inward.coordinates,
+        BTreeMap::from([(200, -FRAC_PI_4), (201, 0.0)])
+    );
+    assert!(
+        check_mixed(&assembly, &inward.placements)
+            .unwrap()
+            .is_satisfied()
+    );
+    assert_coordinate_values(
+        measured_coordinates(mates, &inward.placements),
+        [-FRAC_PI_4, 0.0],
+    );
+}
 
 #[test]
 fn evaluates_captured_preview_and_fits_the_reduced_arm() {
@@ -114,90 +218,13 @@ fn assert_evaluation(
     angles: [f64; 2],
     oracle: &Sample,
 ) -> RevoluteChainReport {
-    let joints: BTreeMap<_, _> = mates
-        .iter()
-        .map(|mate| {
-            let [parent_direction, child_direction] = mate
-                .references
-                .each_ref()
-                .map(|reference| reference.local_frame.rotation_columns[0]);
-            (
-                mate.mate_id,
-                RevoluteChainJoint {
-                    parent_direction,
-                    child_direction,
-                    limits: None,
-                },
-            )
-        })
-        .collect();
+    let joints = chain_joints(mates, None);
     let ids = mates.each_ref().map(|mate| mate.mate_id);
     let coordinates: BTreeMap<MateId, _> = ids.into_iter().zip(angles).collect();
     let report = evaluate_revolute_chain(assembly, &joints, &coordinates).unwrap();
     assert_eq!(report.coordinates, coordinates);
 
-    let checked = check_mixed(assembly, &report.placements).unwrap();
-    assert_check_ids(&checked);
-    assert!(checked.is_satisfied(), "{checked:?}");
-    assert_eq!(
-        report
-            .mates
-            .iter()
-            .map(|mate| (
-                mate.mate,
-                mate.reference_a,
-                mate.reference_b,
-                mate.body_a,
-                mate.body_b
-            ))
-            .collect::<Vec<_>>(),
-        ENDPOINTS,
-    );
-    for mate in &report.mates {
-        assert!(mate.satisfied, "{mate:?}");
-        assert!(
-            mate.linear_deviation.unwrap() <= TOLERANCES.linear,
-            "{mate:?}"
-        );
-        assert!(
-            mate.angular_deviation.unwrap() <= TOLERANCES.angular,
-            "{mate:?}"
-        );
-    }
-    for body in &assembly.bodies {
-        let placement = report.placements[&body.id];
-        placement.validate().unwrap();
-        if body.grounded {
-            assert_eq!(placement, body.pose);
-        }
-        let expected = oracle
-            .poses
-            .iter()
-            .find(|pose| pose.body_id == body.id)
-            .unwrap();
-        assert_frame_change(expected.pose, Frame::from_pose(placement), [0.0; 3]);
-    }
-
-    assert_coordinate_values(angles, oracle.coordinates_rad);
-    let measured = measured_coordinates(mates, &report.placements);
-    assert_coordinate_values(measured, angles);
-    assert_coordinate_values(ids.map(|id| report.measured_twists[&id]), measured);
-    assert_eq!((report.freedom.rank, report.freedom.mechanism_dof), (10, 2));
-    assert_eq!(
-        report.freedom.body_dof,
-        assembly
-            .bodies
-            .iter()
-            .map(|body| (
-                body.id,
-                match body.id {
-                    20 => 1,
-                    30 => 2,
-                    _ => 0,
-                }
-            ))
-            .collect()
-    );
-    assert!(report.freedom.floating_components.is_empty());
+    assert_eq!(report.active_drive, None);
+    assert_chain_report(assembly, mates, &report, angles, oracle);
     report
 }

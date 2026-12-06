@@ -27,9 +27,9 @@ pub use model::{
 pub use solve::{
     FloatingComponentFreedom, FreedomReport, InconclusiveReason, MateReport, RevoluteChainBound,
     RevoluteChainDrive, RevoluteChainError, RevoluteChainJoint, RevoluteChainLimits,
-    RevoluteChainReport, RevoluteChainRequest, RevoluteChainStop, RevoluteChainTravel,
-    ShaftSpinError, ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec,
-    SliderCrankCoordinate, SliderCrankDrive, SliderCrankError, SliderCrankRejection,
+    RevoluteChainReport, RevoluteChainRequest, RevoluteChainSession, RevoluteChainStop,
+    RevoluteChainTravel, ShaftSpinError, ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession,
+    ShaftSpinSpec, SliderCrankCoordinate, SliderCrankDrive, SliderCrankError, SliderCrankRejection,
     SliderCrankReport, SliderCrankSession, SliderCrankSpec, SolveOptions, SolveOutcome,
     SolveReport, evaluate_revolute_chain, solve, solve_mixed,
 };

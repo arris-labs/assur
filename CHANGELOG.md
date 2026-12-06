@@ -45,6 +45,10 @@
   from explicit joint angles and resolved body-local registrations. The
   report includes measured twists, hard-mate measurements and equality
   freedom.
+- Added Rust `RevoluteChainSession` to drive one joint while holding the
+  others at their accepted angles. Reports include applicable travel
+  stops and clamp outcomes. Release restores hard-mate freedom at the
+  accepted pose, and a rejected drive preserves the report.
 
 ## 0.1.0
 

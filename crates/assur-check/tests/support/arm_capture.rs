@@ -1,9 +1,11 @@
 use assur::{
     AxisReference, Body, BodyId, Mate, MateId, MixedAssembly, Placements, Pose, Reference,
-    ReferenceId, RevoluteMate, Tolerances,
+    ReferenceId, RevoluteChainJoint, RevoluteChainLimits, RevoluteChainReport, RevoluteMate,
+    Tolerances,
 };
 use assur_check::{MixedCheckReport, check_mixed};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_6, SQRT_2};
 
 const TRACE: &str = include_str!("../../../../tests/fixtures/cycle-2-consumer-trace.json");
@@ -109,6 +111,115 @@ pub(super) fn assert_check_ids(checked: &MixedCheckReport) {
             .collect::<Vec<_>>(),
         ENDPOINTS
     );
+}
+
+pub(super) fn chain_joints(
+    mates: &[CapturedMate; 2],
+    hinge_limits: Option<RevoluteChainLimits>,
+) -> BTreeMap<MateId, RevoluteChainJoint> {
+    mates
+        .iter()
+        .map(|mate| {
+            let [parent_direction, child_direction] = mate
+                .references
+                .each_ref()
+                .map(|reference| reference.local_frame.rotation_columns[0]);
+            (
+                mate.mate_id,
+                RevoluteChainJoint {
+                    parent_direction,
+                    child_direction,
+                    limits: if mate.mate_id == 200 {
+                        hinge_limits
+                    } else {
+                        None
+                    },
+                },
+            )
+        })
+        .collect()
+}
+
+pub(super) fn assert_chain_report(
+    assembly: &MixedAssembly,
+    mates: &[CapturedMate; 2],
+    report: &RevoluteChainReport,
+    angles: [f64; 2],
+    oracle: &Sample,
+) {
+    let ids = mates.each_ref().map(|mate| mate.mate_id);
+    assert_eq!(
+        report.coordinates,
+        BTreeMap::from([(ids[0], angles[0]), (ids[1], angles[1])])
+    );
+    let checked = check_mixed(assembly, &report.placements).unwrap();
+    assert_check_ids(&checked);
+    assert!(checked.is_satisfied(), "{checked:?}");
+    assert_eq!(
+        report
+            .mates
+            .iter()
+            .map(|mate| (
+                mate.mate,
+                mate.reference_a,
+                mate.reference_b,
+                mate.body_a,
+                mate.body_b
+            ))
+            .collect::<Vec<_>>(),
+        ENDPOINTS,
+    );
+    for mate in &report.mates {
+        assert!(mate.satisfied, "{mate:?}");
+        assert!(
+            mate.linear_deviation.unwrap() <= TOLERANCES.linear,
+            "{mate:?}"
+        );
+        assert!(
+            mate.angular_deviation.unwrap() <= TOLERANCES.angular,
+            "{mate:?}"
+        );
+    }
+    for body in &assembly.bodies {
+        let placement = report.placements[&body.id];
+        placement.validate().unwrap();
+        if body.grounded {
+            assert_eq!(placement, body.pose);
+        }
+        let expected = oracle
+            .poses
+            .iter()
+            .find(|pose| pose.body_id == body.id)
+            .unwrap();
+        assert_frame_change(expected.pose, Frame::from_pose(placement), [0.0; 3]);
+    }
+
+    assert_coordinate_values(angles, oracle.coordinates_rad);
+    let measured = measured_coordinates(mates, &report.placements);
+    assert_coordinate_values(measured, angles);
+    assert_coordinate_values(ids.map(|id| report.measured_twists[&id]), measured);
+    let driven = report.active_drive.is_some();
+    let expected_freedom = if driven { (12, 0) } else { (10, 2) };
+    assert_eq!(
+        (report.freedom.rank, report.freedom.mechanism_dof),
+        expected_freedom,
+    );
+    assert_eq!(
+        report.freedom.body_dof,
+        assembly
+            .bodies
+            .iter()
+            .map(|body| (
+                body.id,
+                match (driven, body.id) {
+                    (false, 20) => 1,
+                    (false, 30) => 2,
+                    _ => 0,
+                }
+            ))
+            .collect()
+    );
+    assert!(report.freedom.floating_components.is_empty());
 }
 
 pub(super) fn assert_mate_map(mates: &[CapturedMate; 2], capture: &Capture) {

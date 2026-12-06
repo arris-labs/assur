@@ -90,7 +90,7 @@ Cycle closure is a separate review against the charter.
   outcome when clamping is absent. Record the fixture-backed rules and
   final request and report records in ADR 0010. Check
   `cargo test --locked -p assur --lib revolute_chain`.
-- [ ] Step 4 **[2]** — Add the drive, accepted report and release through
+- [x] Step 4 **[2]** — Add the drive, accepted report and release through
   the Rust facade. Evaluate from the accepted coordinate set, adjusting
   only the selected mate. Test fitted previews, upper and lower stops,
   inward continuation, release at the exact accepted pose, and a typed

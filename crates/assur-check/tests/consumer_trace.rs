@@ -1,8 +1,12 @@
 use assur::{
-    MixedAssembly, Placements, Pose, ShaftSpinError, ShaftSpinSession, ShaftSpinSpec,
-    SliderCrankError, SliderCrankSession, SliderCrankSpec, SolveOptions, SolveOutcome, solve_mixed,
+    MixedAssembly, Placements, Pose, RevoluteChainBound, RevoluteChainDrive, RevoluteChainError,
+    RevoluteChainLimits, RevoluteChainRequest, RevoluteChainSession, RevoluteChainStop,
+    RevoluteChainTravel, ShaftSpinError, ShaftSpinSession, ShaftSpinSpec, SliderCrankError,
+    SliderCrankSession, SliderCrankSpec, SolveOptions, SolveOutcome, evaluate_revolute_chain,
+    solve_mixed,
 };
 use assur_check::check_mixed;
+use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, PI};
 use std::time::Instant;
 
@@ -130,6 +134,163 @@ fn checks_every_pose_in_the_consumer_trace() {
             };
             assert_frame_change(before.local_frame, after.local_frame, expected);
         }
+    }
+}
+
+#[test]
+fn replays_the_full_arm_with_the_revolute_chain_session() {
+    let capture = capture();
+    let mates = &capture.initial.mates;
+    let assembly = capture.assembly(mates);
+    let [lower, upper] = capture.hinge_limits_rad;
+    let limits = Some(RevoluteChainLimits { lower, upper });
+    let horn = capture.initial.sample.coordinates_rad[1];
+    let initial_hinge = capture.initial.sample.coordinates_rad[0];
+    let mut session = RevoluteChainSession::new(
+        &assembly,
+        &chain_joints(mates, limits),
+        &BTreeMap::from([(200, initial_hinge), (201, horn)]),
+    )
+    .unwrap();
+    assert_eq!(session.accepted().active_drive, None);
+    assert!(session.accepted().stops.is_empty());
+    assert_chain_report(
+        &assembly,
+        mates,
+        session.accepted(),
+        [initial_hinge, horn],
+        &capture.initial.sample,
+    );
+
+    let request = |target, clamp| RevoluteChainRequest {
+        mate: 200,
+        target,
+        clamp,
+    };
+    let upper_stop = BTreeMap::from([(
+        200,
+        RevoluteChainStop {
+            bound: RevoluteChainBound::Upper,
+            inward: RevoluteChainTravel::Decreasing,
+        },
+    )]);
+    let [previews @ .., release, inward, edit] = &capture.operations;
+    for (preview, (applied, clamped)) in previews.iter().zip([
+        (0.0, false),
+        (FRAC_PI_4, false),
+        (FRAC_PI_2, false),
+        (FRAC_PI_2, true),
+    ]) {
+        let OperationKind::Preview {
+            requested_hinge_rad,
+            ..
+        } = preview.kind
+        else {
+            panic!("expected a captured preview");
+        };
+        let prior = session.accepted().coordinates[&200];
+        if clamped {
+            let previous = session.accepted().clone();
+            assert_eq!(
+                session.drive(request(requested_hinge_rad, false)),
+                Err(RevoluteChainError::TargetOutOfBounds {
+                    mate: 200,
+                    bound: RevoluteChainBound::Upper,
+                }),
+            );
+            assert_eq!(session.accepted(), &previous);
+        }
+        let report = session.drive(request(requested_hinge_rad, true)).unwrap();
+        assert_eq!(
+            report.active_drive,
+            Some(RevoluteChainDrive {
+                mate: 200,
+                requested: requested_hinge_rad,
+                applied,
+                clamped,
+                delta: applied - prior,
+            })
+        );
+        if applied == upper {
+            assert_eq!(report.stops, upper_stop);
+        } else {
+            assert!(report.stops.is_empty());
+        }
+        assert_chain_report(&assembly, mates, report, [applied, horn], &preview.sample);
+    }
+
+    assert!(matches!(
+        release.kind,
+        OperationKind::Release { command_count: 1 }
+    ));
+    let driven = session.accepted().clone();
+    let committed = session.release().clone();
+    assert_eq!(committed.active_drive, None);
+    assert_eq!(committed.stops, upper_stop);
+    assert_eq!(committed.placements, driven.placements);
+    assert_eq!(committed.coordinates, driven.coordinates);
+    assert_eq!(committed.measured_twists, driven.measured_twists);
+    assert_eq!(committed.mates, driven.mates);
+    assert_eq!(session.release(), &committed);
+    assert_chain_report(&assembly, mates, &committed, [upper, horn], &release.sample);
+
+    let OperationKind::InwardPreview {
+        starting_coordinates_rad,
+        requested_hinge_rad,
+        ..
+    } = inward.kind
+    else {
+        panic!("expected the inward preview");
+    };
+    assert_coordinate_values(
+        [committed.coordinates[&200], horn],
+        starting_coordinates_rad,
+    );
+    let preview = session.drive(request(requested_hinge_rad, false)).unwrap();
+    assert!(preview.stops.is_empty());
+    assert_eq!(
+        preview.active_drive.unwrap().delta,
+        requested_hinge_rad - upper
+    );
+    assert_chain_report(
+        &assembly,
+        mates,
+        preview,
+        [requested_hinge_rad, horn],
+        &inward.sample,
+    );
+
+    let OperationKind::EditWidthAndEvaluate {
+        edited_reference_id: 2000,
+        mates,
+        ..
+    } = &edit.kind
+    else {
+        panic!("expected the width edit of reference 2000");
+    };
+    // Preview is transient. The edit starts from the coordinates committed at release.
+    let edited_assembly = capture.assembly_from(mates, &committed.placements);
+    let edited = evaluate_revolute_chain(
+        &edited_assembly,
+        &chain_joints(mates, limits),
+        &committed.coordinates,
+    )
+    .unwrap();
+    assert_eq!(edited.active_drive, None);
+    assert_eq!(edited.stops, upper_stop);
+    assert_chain_report(
+        &edited_assembly,
+        mates,
+        &edited,
+        [upper, horn],
+        &edit.sample,
+    );
+    for id in [20, 30] {
+        assert_frame_change(
+            Frame::from_pose(committed.placements[&id]),
+            Frame::from_pose(edited.placements[&id]),
+            [0.010, 0.0, 0.0],
+        );
     }
 }
 

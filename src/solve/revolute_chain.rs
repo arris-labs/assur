@@ -1,5 +1,7 @@
 use super::{Endpoints, FreedomReport, MateReport, Solver};
-use crate::geometry::{add, cross, dot, norm, quaternion_product, rotate, subtract, unit};
+use crate::geometry::{
+    TANGENT_DIMENSION, add, cross, dot, norm, quaternion_product, rotate, subtract, unit,
+};
 use crate::spin::{chart_offset, principal, registered_direction};
 use crate::{
     AxisReference, BodyId, MateId, MixedAssembly, Placements, Pose, PoseError, ReferenceId,
@@ -286,96 +288,233 @@ pub fn evaluate_revolute_chain(
     joints: &BTreeMap<MateId, RevoluteChainJoint>,
     coordinates: &BTreeMap<MateId, f64>,
 ) -> Result<RevoluteChainReport, RevoluteChainError> {
-    use RevoluteChainError::*;
+    ResolvedChain::new(assembly, joints)?.evaluate(coordinates)
+}
 
-    assembly.validate().map_err(InvalidAssembly)?;
-    let mut solver = Solver::new(
-        &assembly.bodies,
-        assembly.references.iter().copied(),
-        assembly.mates.iter().copied(),
-        assembly.tolerances,
-    )
-    .map_err(InvalidAssembly)?;
-    let mut placements: Placements = assembly
-        .bodies
-        .iter()
-        .filter(|body| body.grounded)
-        .map(|body| (body.id, body.pose))
-        .collect();
-    let chain = ordered_chain(&solver, &placements)?;
-    let has_mate = |id| {
+/// Drive one joint at a time in a grounded, directed serial revolute chain.
+#[derive(Debug)]
+pub struct RevoluteChainSession {
+    chain: ResolvedChain,
+    joints: BTreeMap<MateId, RevoluteChainJoint>,
+    accepted: RevoluteChainReport,
+    released_freedom: Option<FreedomReport>,
+}
+
+impl RevoluteChainSession {
+    /// Evaluate the chain at its initial coordinates with no active drive.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`evaluate_revolute_chain`].
+    pub fn new(
+        assembly: &MixedAssembly,
+        joints: &BTreeMap<MateId, RevoluteChainJoint>,
+        coordinates: &BTreeMap<MateId, f64>,
+    ) -> Result<Self, RevoluteChainError> {
+        let chain = ResolvedChain::new(assembly, joints)?;
+        let accepted = chain.evaluate(coordinates)?;
+        Ok(Self {
+            chain,
+            joints: joints.clone(),
+            accepted,
+            released_freedom: None,
+        })
+    }
+
+    /// The last accepted report, including any active drive.
+    pub fn accepted(&self) -> &RevoluteChainReport {
+        &self.accepted
+    }
+
+    /// Drive the selected joint while holding all other accepted coordinates.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed error for an invalid target or an invalid candidate.
+    /// A rejected request leaves the accepted report intact.
+    pub fn drive(
+        &mut self,
+        request: RevoluteChainRequest,
+    ) -> Result<&RevoluteChainReport, RevoluteChainError> {
+        let drive = self.accepted.resolve_request(&self.joints, request)?;
+        let mut coordinates = self.accepted.coordinates.clone();
+        coordinates.insert(drive.mate, drive.applied);
+        let mut candidate = self.chain.evaluate(&coordinates)?;
+
+        // Given all joint angles, each child has a unique pose relative to
+        // its parent. With the root grounded, no free-body motion remains.
+        let driven_freedom = FreedomReport {
+            rank: self.chain.solver.free_bodies.len() * TANGENT_DIMENSION,
+            mechanism_dof: 0,
+            body_dof: candidate.placements.keys().map(|&id| (id, 0)).collect(),
+            floating_components: BTreeMap::new(),
+        };
+        self.released_freedom = Some(std::mem::replace(&mut candidate.freedom, driven_freedom));
+        candidate.active_drive = Some(drive);
+        self.accepted = candidate;
+        Ok(&self.accepted)
+    }
+
+    /// Clear the active drive and restore hard-mate freedom at the accepted pose.
+    pub fn release(&mut self) -> &RevoluteChainReport {
+        if let Some(freedom) = self.released_freedom.take() {
+            self.accepted.freedom = freedom;
+        }
+        self.accepted.active_drive = None;
+        &self.accepted
+    }
+}
+
+#[derive(Debug)]
+struct ResolvedChain {
+    solver: Solver,
+    grounded: Placements,
+    edges: Vec<ChainEdge>,
+}
+
+#[derive(Debug)]
+struct ChainEdge {
+    mate: MateId,
+    parent: BodyId,
+    child: BodyId,
+    parent_attachment: Attachment,
+    child_attachment: Attachment,
+    limits: Option<RevoluteChainLimits>,
+}
+
+impl ResolvedChain {
+    fn new(
+        assembly: &MixedAssembly,
+        joints: &BTreeMap<MateId, RevoluteChainJoint>,
+    ) -> Result<Self, RevoluteChainError> {
+        use RevoluteChainError::*;
+
+        assembly.validate().map_err(InvalidAssembly)?;
+        let mut solver = Solver::new(
+            &assembly.bodies,
+            assembly.references.iter().copied(),
+            assembly.mates.iter().copied(),
+            assembly.tolerances,
+        )
+        .map_err(InvalidAssembly)?;
+        let grounded = assembly
+            .bodies
+            .iter()
+            .filter(|body| body.grounded)
+            .map(|body| (body.id, body.pose))
+            .collect();
+        let chain = ordered_chain(&solver, &grounded)?;
+        if let Some(&mate) = joints.keys().find(|id| !Self::has_mate(&solver, id)) {
+            return Err(ExtraJoint { mate });
+        }
+
+        let mut edges = Vec::with_capacity(chain.len());
+        let mut length = assembly.tolerances.linear;
+        for (mate, parent, child) in chain {
+            let joint = joints.get(&mate).ok_or(MissingJoint { mate })?;
+            if let Some(limits) = joint.limits {
+                if !(-PI < limits.lower && limits.lower < limits.upper && limits.upper < PI) {
+                    return Err(InvalidLimits { mate });
+                }
+            }
+            let attachment = |axis: AxisReference, direction| {
+                Attachment::new(axis.origin, axis.direction, direction).ok_or(InvalidRegistration {
+                    mate,
+                    reference: axis.id,
+                    body: axis.body,
+                })
+            };
+            let parent_attachment = attachment(parent, joint.parent_direction)?;
+            let child_attachment = attachment(child, joint.child_direction)?;
+            length = length
+                .max(norm(parent_attachment.origin))
+                .max(norm(child_attachment.origin));
+            edges.push(ChainEdge {
+                mate,
+                parent: parent.body,
+                child: child.body,
+                parent_attachment,
+                child_attachment,
+                limits: joint.limits,
+            });
+        }
+
+        // Scale rank by the connected joint geometry. Old free placements
+        // and isolated bodies contribute no joint rows.
+        solver.length = length.min(f64::MAX);
+        Ok(Self {
+            solver,
+            grounded,
+            edges,
+        })
+    }
+
+    fn has_mate(solver: &Solver, id: &MateId) -> bool {
         solver
             .mates
             .binary_search_by_key(id, |mate| mate.id)
             .is_ok()
-    };
-    if let Some(&mate) = joints.keys().find(|id| !has_mate(id)) {
-        return Err(ExtraJoint { mate });
-    }
-    if let Some(&mate) = coordinates.keys().find(|id| !has_mate(id)) {
-        return Err(ExtraCoordinate { mate });
     }
 
-    let mut measured_twists = BTreeMap::new();
-    let mut stops = BTreeMap::new();
-    let mut length = assembly.tolerances.linear;
-    for (mate, parent, child) in chain {
-        let joint = joints.get(&mate).ok_or(MissingJoint { mate })?;
-        let &angle = coordinates.get(&mate).ok_or(MissingCoordinate { mate })?;
-        if !angle.is_finite() {
-            return Err(NonFiniteCoordinate { mate });
+    fn evaluate(
+        &self,
+        coordinates: &BTreeMap<MateId, f64>,
+    ) -> Result<RevoluteChainReport, RevoluteChainError> {
+        use RevoluteChainError::*;
+
+        if let Some(&mate) = coordinates
+            .keys()
+            .find(|id| !Self::has_mate(&self.solver, id))
+        {
+            return Err(ExtraCoordinate { mate });
         }
-        if let Some(limits) = joint.limits {
-            if !(-PI < limits.lower && limits.lower < limits.upper && limits.upper < PI) {
-                return Err(InvalidLimits { mate });
+        let mut placements = self.grounded.clone();
+        let mut measured_twists = BTreeMap::new();
+        let mut stops = BTreeMap::new();
+        for edge in &self.edges {
+            let mate = edge.mate;
+            let &angle = coordinates.get(&mate).ok_or(MissingCoordinate { mate })?;
+            if !angle.is_finite() {
+                return Err(NonFiniteCoordinate { mate });
             }
-            if let Some(bound) = limits.outside(angle) {
-                return Err(CoordinateOutOfBounds { mate, bound });
+            if let Some(limits) = edge.limits {
+                if let Some(bound) = limits.outside(angle) {
+                    return Err(CoordinateOutOfBounds { mate, bound });
+                }
+                if let Some(stop) = limits.stop(angle) {
+                    stops.insert(mate, stop);
+                }
             }
-            if let Some(stop) = limits.stop(angle) {
-                stops.insert(mate, stop);
-            }
-        }
-        let attachment = |axis: AxisReference, direction| {
-            Attachment::new(axis.origin, axis.direction, direction).ok_or(InvalidRegistration {
+            let a = &edge.parent_attachment;
+            let b = &edge.child_attachment;
+            let parent_pose = placements[&edge.parent];
+            let pose = child_pose(parent_pose, a, b, angle).map_err(|error| InvalidPlacement {
                 mate,
-                reference: axis.id,
-                body: axis.body,
-            })
-        };
-        let a = attachment(parent, joint.parent_direction)?;
-        let b = attachment(child, joint.child_direction)?;
-        let parent_pose = placements[&parent.body];
-        let pose = child_pose(parent_pose, &a, &b, angle).map_err(|error| InvalidPlacement {
-            mate,
-            body: child.body,
-            error,
-        })?;
-        let twist = measured_twist(parent_pose, &a, pose, &b);
-        check_twist(mate, angle, twist, assembly.tolerances.angular)?;
-        measured_twists.insert(mate, twist);
-        placements.insert(child.body, pose);
-        length = length.max(norm(a.origin)).max(norm(b.origin));
-    }
+                body: edge.child,
+                error,
+            })?;
+            let twist = measured_twist(parent_pose, a, pose, b);
+            check_twist(mate, angle, twist, self.solver.tolerances.angular)?;
+            measured_twists.insert(mate, twist);
+            placements.insert(edge.child, pose);
+        }
 
-    // Scale the shared rank calculation by the connected joint geometry.
-    // Old free placements and isolated bodies contribute no joint rows.
-    solver.length = length.min(f64::MAX);
-    let evaluations = solver.evaluate_hard(&placements);
-    let mates = solver.mate_reports(&evaluations.hard);
-    if let Some(mate) = mates.iter().find(|mate| !mate.satisfied) {
-        return Err(UnsatisfiedMate { mate: mate.mate });
+        let evaluations = self.solver.evaluate_hard(&placements);
+        let mates = self.solver.mate_reports(&evaluations.hard);
+        if let Some(mate) = mates.iter().find(|mate| !mate.satisfied) {
+            return Err(UnsatisfiedMate { mate: mate.mate });
+        }
+        let freedom = self.solver.freedom(&placements, &evaluations);
+        Ok(RevoluteChainReport {
+            placements,
+            coordinates: coordinates.clone(),
+            measured_twists,
+            mates,
+            freedom,
+            active_drive: None,
+            stops,
+        })
     }
-    let freedom = solver.freedom(&placements, &evaluations);
-    Ok(RevoluteChainReport {
-        placements,
-        coordinates: coordinates.clone(),
-        measured_twists,
-        mates,
-        freedom,
-        active_drive: None,
-        stops,
-    })
 }
 
 impl RevoluteChainLimits {
@@ -402,9 +541,7 @@ impl RevoluteChainLimits {
 }
 
 impl RevoluteChainReport {
-    // The session will resolve each request against its accepted report.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(super) fn resolve_request(
+    fn resolve_request(
         &self,
         joints: &BTreeMap<MateId, RevoluteChainJoint>,
         request: RevoluteChainRequest,
@@ -530,6 +667,7 @@ fn measured_twist(parent: Pose, a: &Attachment, child: Pose, b: &Attachment) -> 
     libm::atan2(dot(parent_y, child_x) + 0.0, dot(parent_x, child_x))
 }
 
+#[derive(Debug)]
 struct Attachment {
     origin: [f64; 3],
     rotation: [f64; 4],
@@ -899,6 +1037,41 @@ mod tests {
             assert!((-PI..=PI).contains(&report.measured_twists[&200]));
             assert!(report.stops.is_empty());
         }
+    }
+
+    #[test]
+    fn drives_across_the_wrap_and_retries_from_the_active_report() {
+        use RevoluteChainError::{AmbiguousHalfTurn, InvalidTarget, UnknownDriveMate};
+        let (assembly, joints, mut coordinates) = offset_chain();
+        let before_wrap = 7.0 * PI / 8.0;
+        coordinates.insert(200, before_wrap);
+        let mut session = RevoluteChainSession::new(&assembly, &joints, &coordinates).unwrap();
+        let request = |mate, target| RevoluteChainRequest {
+            mate,
+            target,
+            clamp: false,
+        };
+        for (target, delta) in [(-before_wrap, FRAC_PI_4), (before_wrap, -FRAC_PI_4)] {
+            let report = session.drive(request(200, target)).unwrap();
+            assert!((report.active_drive.unwrap().delta - delta).abs() <= 1e-14);
+            assert_eq!(report.coordinates[&200], target);
+            assert_eq!(report.coordinates[&150], coordinates[&150]);
+        }
+
+        session.drive(request(200, 0.0)).unwrap();
+        let checkpoint = session.accepted().clone();
+        for (request, error) in [
+            (request(200, PI), AmbiguousHalfTurn { mate: 200 }),
+            (request(200, f64::NAN), InvalidTarget { mate: 200 }),
+            (request(202, 0.0), UnknownDriveMate { mate: 202 }),
+        ] {
+            assert_eq!(session.drive(request), Err(error));
+            assert_eq!(session.accepted(), &checkpoint);
+        }
+        let retried = session.drive(request(200, FRAC_PI_4)).unwrap();
+        assert!((retried.active_drive.unwrap().delta - FRAC_PI_4).abs() <= 1e-14);
+        assert_eq!(retried.coordinates[&200], FRAC_PI_4);
+        assert_eq!(retried.coordinates[&150], coordinates[&150]);
     }
 
     #[test]
