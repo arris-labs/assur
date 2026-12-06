@@ -20,6 +20,7 @@ pub fn shoulder_fixture() -> (MixedAssembly, Vec<Candidate>) {
         point,
         mate,
         candidates,
+        ..
     } = serde_json::from_str(FIXTURE).expect("valid shoulder fixture JSON");
     let mut references: Vec<_> = base.references.into_iter().map(Reference::Axis).collect();
     references.push(Reference::Plane(PlaneReference {
@@ -78,6 +79,7 @@ struct Fixture {
     plane: PlaneRecord,
     point: PointRecord,
     mate: MateRecord,
+    edits: [MateRecord; 2],
     candidates: Vec<Candidate>,
 }
 
@@ -111,4 +113,15 @@ pub struct Candidate {
     pub shoulder_deviation: f64,
     pub axis_angle: f64,
     pub violated_mates: Vec<MateId>,
+}
+
+#[allow(dead_code)]
+pub fn shoulder_edits() -> [SignedPointPlaneDistanceMate; 2] {
+    let fixture: Fixture = serde_json::from_str(FIXTURE).expect("valid shoulder fixture JSON");
+    fixture.edits.map(|mate| SignedPointPlaneDistanceMate {
+        id: mate.id,
+        plane: mate.plane,
+        point: mate.point,
+        distance: mate.distance,
+    })
 }

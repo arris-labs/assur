@@ -11,9 +11,8 @@ on CPython 3.10 and 3.13.
 
 ## Cycle 1 — seat and rotate a shaft
 
-Open. Shaft alignment, seating, spin and release are verified. Next,
-attribute redundancy to duplicate shoulder mate 102 and conflict to
-shoulder mates 101 and 103.
+Open. Shaft alignment, seating, spin, release and shoulder mate
+attribution are verified. The shared cycle acceptance is still open.
 
 | Edit | Expected result |
 | --- | --- |
@@ -152,6 +151,26 @@ The batch prefixes retained the shoulder verification digests above.
 | --- | --- |
 | Metres | `7e19088551dbc8c3cfefc6994dbde80492e56a80a4d417838bd84ba15c119386` |
 | Millimetres | `a08fed5b94bb573f9c328a354f254aee927e15e5b5ef04b4b29a2082490bb96b` |
+
+### Shoulder mate attribution verification
+
+In metres and millimetres, duplicate mate 102 was attributed to mate 101.
+The checker accepted the seated shaft with all three mates satisfied,
+rank 5 and 1 DoF. The separate conflict edit reported [101, 103]. Removing
+either mate produced a checker-accepted alignment and a seat at z = 2 m
+or z = 3 m, depending on the remaining target.
+[Shared fixture](../tests/fixtures/shoulder.json) ·
+[Attribution contract](adr/0006-shoulder-mate-attribution.md)
+
+The Rust 1.85 workspace tests and shared gate passed. The installed wheel
+passed 15 tests each on CPython 3.10.18 and 3.13.14. Reordered inputs and
+equivalent pose encodings kept the canonical reports identical. The
+executed native and Wasm replay matched in both unit variants.
+
+| Units | Native and Wasm SHA-256 |
+| --- | --- |
+| Metres | `bb7b27723ec2e6fef498ad4fbf8661b25802a94f044e8945b6a50b1c4c7eeb4c` |
+| Millimetres | `16d4a4de10ffacd9a2d123b19d2db2838126dc965cd43be57ff2601056fcdb2d` |
 
 ### Cycle acceptance
 

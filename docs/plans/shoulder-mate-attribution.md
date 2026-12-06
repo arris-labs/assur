@@ -23,7 +23,7 @@ Rust exhaustive matches and report struct literals require updates.
   the Rust 1.85 workspace tests.
 - [x] Step 2 **[2]** — Expose and document the Python report, including typed
   stubs and installed-wheel regression coverage on CPython 3.10.
-- [ ] Step 3 **[2]** — Run the shared fixture and independent checker in both
+- [x] Step 3 **[2]** — Run the shared fixture and independent checker in both
   units. Verify native/Wasm parity and the shared gate.
 
 ## Acceptance

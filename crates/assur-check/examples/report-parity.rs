@@ -29,6 +29,7 @@ fn main() {
     replay_concentric(scale);
     replay_shoulder(scale);
     replay_spin(scale);
+    replay_attribution(scale);
 }
 
 fn replay_concentric(scale: f64) {
@@ -355,6 +356,12 @@ fn canonical_report(report: &SolveReport) -> String {
         SolveOutcome::Inconclusive(InconclusiveReason::Stalled) => "stalled",
     };
     writeln!(output, "outcome {outcome}").unwrap();
+    if let SolveOutcome::Conflict([first, second]) = report.outcome {
+        writeln!(output, "conflict {first} {second}").unwrap();
+    }
+    for (duplicate, original) in &report.redundant_mates {
+        writeln!(output, "redundant {duplicate} {original}").unwrap();
+    }
     write_report_records(
         &mut output,
         &report.placements,
@@ -412,5 +419,43 @@ fn canonical_float(value: Option<f64>) -> String {
             format!("{:016x}", value.to_bits())
         }
         None => "-".into(),
+    }
+}
+
+fn replay_attribution(scale: f64) {
+    for (edit, expected) in shoulder::shoulder_edits()
+        .into_iter()
+        .zip([SolveOutcome::Satisfied, SolveOutcome::Conflict([101, 103])])
+    {
+        let (mut assembly, _) = shoulder_fixture();
+        assembly
+            .mates
+            .push(assur::Mate::SignedPointPlaneDistance(edit));
+        scale_mixed_assembly_lengths(&mut assembly, scale);
+        let options = SolveOptions::default();
+        let report = solve_mixed(&assembly, options).unwrap();
+        assert_eq!(report.outcome, expected);
+        if expected == SolveOutcome::Satisfied {
+            assert_eq!(report.redundant_mates, [(102, 101)].into());
+            assert!(
+                check_mixed(&assembly, &report.placements)
+                    .unwrap()
+                    .is_satisfied()
+            );
+        }
+        let canonical = canonical_report(&report);
+        assembly.bodies.reverse();
+        assembly.references.reverse();
+        assembly.mates.reverse();
+        use_equivalent_poses(&mut assembly.bodies);
+        assert_eq!(
+            canonical_report(&solve_mixed(&assembly, options).unwrap()),
+            canonical
+        );
+        print!(
+            "shoulder-edit {}
+{canonical}",
+            edit.id
+        );
     }
 }

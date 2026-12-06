@@ -57,7 +57,13 @@ returns `CheckError::NonFiniteMeasurement` with the mate ID.
 [Checker API](../crates/assur-check/src/lib.rs)
 
 A satisfied report includes the scaled equality Jacobian rank and its
-instantaneous nullity, plus each body's local DoF. An inconclusive solve
+instantaneous nullity, plus each body's local DoF. Satisfied mixed reports
+map duplicate shoulder mate IDs to the lowest mate ID with the same
+references and target. A proven conflict between shoulder targets gives the
+pair in ascending ID order, with the authored placements and measurements.
+[Attribution contract](adr/0006-shoulder-mate-attribution.md)
+
+An inconclusive solve
 returns its last accepted candidate with a reason of `IterationLimit` or
 `Stalled`. With a zero trial budget the solver measures and returns the
 initial candidate. [Solver](../src/solve.rs) ·
