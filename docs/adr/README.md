@@ -7,6 +7,7 @@ fixture, chosen contract, alternatives and consequences.
 - [0002. Independent assembly checker](0002-independent-checker.md)
 - [0003. Concentric residuals, scaling and rank](0003-concentric-scaling-and-rank.md)
 - [0004. Signed point-to-plane distance](0004-signed-point-plane-distance.md)
+- [0005. Shaft spin drive](0005-shaft-spin-drive.md)
 
 The [kickoff questions](../../SEED.md#9-decisions-at-kickoff) cover pose
 representation, scaling and rank, conflict attribution and branch policy.
