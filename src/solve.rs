@@ -9,6 +9,8 @@ use crate::{joint, shoulder, spin};
 use std::collections::BTreeMap;
 
 mod freedom;
+#[cfg(test)]
+mod revolute_chain;
 mod shaft_spin;
 mod slider_crank;
 #[cfg(test)]

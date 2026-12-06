@@ -18,7 +18,10 @@ pub(super) fn apply_increment(pose: Pose, increment: Tangent, length: f64) -> Op
     Some(updated)
 }
 
-fn quaternion_product([aw, ax, ay, az]: [f64; 4], [bw, bx, by, bz]: [f64; 4]) -> [f64; 4] {
+pub(super) fn quaternion_product(
+    [aw, ax, ay, az]: [f64; 4],
+    [bw, bx, by, bz]: [f64; 4],
+) -> [f64; 4] {
     let a = [ax, ay, az];
     let b = [bx, by, bz];
     let product = cross(a, b);
