@@ -15,9 +15,12 @@ origin to the first axis line, `‖(p_b − p_a) × d_a‖`, and the angle
 `atan2(‖d_a × d_b‖, d_a · d_b)`. Compare each measurement with its own
 inclusive tolerance in caller length units or radians. Inspecting the
 second origin against the first axis gives the linear deviation a fixed
-meaning even when the directions differ. The portable `libm` implementation
-provides `atan2` across targets. If a geometric measurement overflows,
-report a typed error with the mate ID.
+meaning even when the directions differ. Compute the separation from
+relative translations plus relative rotated origins to retain small offsets
+far from the world origin. When that arithmetic overflows, try forming the
+individual world origins first. The portable `libm` implementation provides
+`atan2` across targets. Report a typed error with the mate ID when a
+measurement lies outside floating-point range.
 
 ## Worked fixture
 
@@ -28,6 +31,11 @@ The displaced candidate has a lateral deviation of 1 m and zero angular
 deviation. The flipped candidate has zero lateral deviation and an angular
 deviation of π radians. Both violations name mate 100, references 11 and 21,
 and bodies 10 and 20. [Concentric fixture](../../tests/fixtures/concentric.json)
+
+At a common world x coordinate of `2^53`, a one-unit local lateral offset
+still yields a deviation of 1 in the checker. The checker can also measure
+coincident world origins when independently subtracting body translations
+or local offsets would overflow. [Checker regressions](../../crates/assur-check/tests/concentric.rs)
 
 ## Alternatives and consequences
 

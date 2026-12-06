@@ -1,11 +1,12 @@
 # Glossary
 
-The point coincidence helper is implemented. The assembly terms record the
-[charter's planned contracts](SEED.md#5-solve-and-verification-contracts).
+The [data model](docs/DATA-MODEL.md) describes the implemented point
+coincidence helper and concentric solve. Drag and drive are planned in the
+[charter's solve contracts](SEED.md#5-solve-and-verification-contracts).
 
 | Term | Meaning |
 | --- | --- |
-| Placement | A rigid local-to-world transform. A point maps to `R p + t` and a direction maps to `R p`. |
+| Placement | A rigid local-to-world transform. A point maps to `R p + t` and a direction maps to `R d`. |
 | Grounded body | A body whose placement stays fixed during a solve. |
 | Reference | Caller-identified, body-local analytic geometry used by a mate. |
 | Mate | A caller-identified geometric relationship between references. |

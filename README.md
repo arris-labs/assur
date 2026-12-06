@@ -15,7 +15,7 @@ cargo add assur
 ```
 
 ```rust
-let translation = assur::coincident_point_translation([5.0, 0.0, 2.0], [1.0, 3.0, 2.0])?;
+let translation = assur::coincident_point_translation([5.0, 0.0, 2.0], [1.0, 3.0, 2.0]).unwrap();
 assert_eq!(translation, [4.0, -3.0, 0.0]);
 ```
 
@@ -30,6 +30,81 @@ from assur import coincident_point_translation
 
 assert coincident_point_translation((5, 0, 2), (1, 3, 2)) == (4, -3, 0)
 ```
+
+## Concentric batch solving (Unreleased)
+
+Supply body-local directed axes and initial local-to-world poses using
+scalar-first quaternions `[w, x, y, z]`. These examples start shaft 20
+displaced and tilted 30° about +Y. Mate 100 aligns it with housing 10's bore
+while leaving the shaft free to slide and spin. Read the resulting pose
+by body ID. The workspace's Rust `assur-check` crate can independently
+measure candidate placements.
+
+### Rust
+
+```rust
+use assur::{
+    Assembly, AxisReference, Body, ConcentricMate, Pose, SolveOptions, SolveOutcome,
+    Tolerances, solve,
+};
+
+let z_axis = [0.0, 0.0, 1.0];
+let (sin, cos) = (std::f64::consts::PI / 12.0).sin_cos();
+let assembly = Assembly {
+    bodies: vec![
+        Body { id: 10, pose: Pose::IDENTITY, grounded: true },
+        Body {
+            id: 20,
+            pose: Pose { translation: [3.0, -1.0, 4.0], rotation: [cos, 0.0, sin, 0.0] },
+            grounded: false,
+        },
+    ],
+    references: vec![
+        AxisReference { id: 11, body: 10, origin: [5.0, 0.0, 2.0], direction: z_axis },
+        AxisReference { id: 21, body: 20, origin: [0.0; 3], direction: z_axis },
+    ],
+    mates: vec![ConcentricMate { id: 100, reference_a: 11, reference_b: 21 }],
+    tolerances: Tolerances { linear: 1e-8, angular: 1e-8 },
+};
+let report = solve(&assembly, SolveOptions::default()).unwrap();
+assert_eq!(report.outcome, SolveOutcome::Satisfied);
+let [x, y, _] = report.placements[&20].translation;
+assert!((x - 5.0).hypot(y) <= assembly.tolerances.linear);
+assert_eq!(report.freedom.unwrap().body_dof[&20], 2);
+```
+
+### Python
+
+```python
+from math import cos, hypot, pi, sin
+
+from assur import (
+    Assembly, AxisReference, Body, ConcentricMate, Pose, SolveOutcome, Tolerances, solve,
+)
+
+z_axis = (0, 0, 1)
+half_tilt = pi / 12
+assembly = Assembly(
+    bodies=[
+        Body(10, Pose((0, 0, 0), (1, 0, 0, 0)), grounded=True),
+        Body(20, Pose((3, -1, 4), (cos(half_tilt), 0, sin(half_tilt), 0)), grounded=False),
+    ],
+    references=[
+        AxisReference(11, 10, (5, 0, 2), z_axis),
+        AxisReference(21, 20, (0, 0, 0), z_axis),
+    ],
+    mates=[ConcentricMate(100, 11, 21)],
+    tolerances=Tolerances(linear=1e-8, angular=1e-8),
+)
+report = solve(assembly)
+assert report.outcome == SolveOutcome.Satisfied
+x, y, _ = report.placements[20].translation
+assert hypot(x - 5, y) <= assembly.tolerances.linear
+assert report.freedom is not None
+assert report.freedom.body_dof[20] == 2
+```
+
+[Rust assembly records](src/model.rs) · [Rust solve reports](src/solve.rs)
 
 ## License
 

@@ -23,8 +23,8 @@ for the current design and work.
 
 ## Current state
 
-The 0.1.0 baseline exposes `coincident_point_translation(fixed, moving)` in
-Rust and Python. The points share a coordinate system, and the moving body's
-orientation is held fixed. The [roadmap](docs/ROADMAP.md) records the verified
-baseline and the open shaft-seating cycle. The assembly solver, interactive
-session and independent checker are planned.
+Rust and Python expose `coincident_point_translation(fixed, moving)` and a
+batch solver for same-sense concentric mates. The `assur-check` crate
+independently measures candidate placements. The [roadmap](docs/ROADMAP.md)
+records verified shaft alignment and the remaining Cycle 1 work, starting
+with the signed shoulder distance mate.

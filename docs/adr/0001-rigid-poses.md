@@ -39,8 +39,8 @@ orthogonality and determinant tests. Euler angles introduce chart
 singularities and need an axis order. The quaternion representation uses
 four scalars and a unit-norm check. Its double cover requires the sign rule
 for canonical bytes. This encoding preserves numeric precision and makes
-sign-equivalent encodings identical. The plan's native and Wasm replay will
-verify the complete report encoding.
+sign-equivalent encodings identical. The native and Wasm replay exercises
+the complete report encoding. [Replay source](../../crates/assur-check/examples/report-parity.rs)
 
 A left rotation about the world origin would couple the angular increment
 to the body's distance from that origin. The body-origin update keeps that

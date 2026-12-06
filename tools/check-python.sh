@@ -15,10 +15,10 @@ else
 fi
 uv pip install --python "$check_dir/venv/bin/python" "$check_dir"/*.whl
 
-# Execute the README example using the same installed wheel as the tests.
+# Execute the README examples using the same installed wheel as the tests.
 awk '
     /^```python$/ { example = 1; next }
-    example && /^```$/ { exit }
+    example && /^```$/ { example = 0; print ""; next }
     example { print }
 ' README.md > "$check_dir/example.py"
 test -s "$check_dir/example.py"
