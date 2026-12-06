@@ -1,7 +1,7 @@
 use crate::geometry::{
     TANGENT_DIMENSION, Tangent, add, cross, norm, rotate, scaled_difference, subtract, unit,
 };
-use crate::{Assembly, AxisReference, Pose, Tolerances};
+use crate::{AxisReference, Pose, Tolerances};
 
 const RANK_RELATIVE_THRESHOLD: f64 = 1e-10;
 const BASIS: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -20,23 +20,6 @@ impl Evaluation {
     pub(super) fn is_satisfied(&self, tolerances: Tolerances) -> bool {
         self.linear_deviation <= tolerances.linear && self.angular_deviation <= tolerances.angular
     }
-}
-
-/// Fix the length scale from the validated authored assembly, before any updates.
-pub(super) fn length_scale(assembly: &Assembly) -> f64 {
-    let mut scale = assembly.tolerances.linear;
-    if let Some(anchor) = assembly.bodies.iter().min_by_key(|body| body.id) {
-        for body in &assembly.bodies {
-            scale = scale.max(norm(subtract(
-                body.pose.translation,
-                anchor.pose.translation,
-            )));
-        }
-    }
-    for axis in &assembly.references {
-        scale = scale.max(norm(axis.origin));
-    }
-    scale.min(f64::MAX)
 }
 
 /// Evaluate both endpoint blocks before assembly into free-body columns.
@@ -175,14 +158,24 @@ mod tests {
     use super::*;
     use crate::fixture::{concentric_fixture, scale_assembly_lengths, scale_pose_lengths};
     use crate::geometry::apply_increment;
+    use crate::{Assembly, Reference, solve::length_scale};
     use std::f64::consts::PI;
+
+    fn concentric_length(assembly: &Assembly) -> f64 {
+        length_scale(
+            &assembly.bodies,
+            assembly.references.iter().copied().map(Reference::Axis),
+            [],
+            assembly.tolerances.linear,
+        )
+    }
 
     #[test]
     fn measures_concentric_candidates_and_aligned_rank_in_both_units() {
         for units_per_metre in [1.0, 1000.0] {
             let (mut assembly, candidates) = concentric_fixture();
             scale_assembly_lengths(&mut assembly, units_per_metre);
-            let length = length_scale(&assembly);
+            let length = concentric_length(&assembly);
             assert!((length / units_per_metre - 29.0_f64.sqrt()).abs() < 1e-14);
             let [a, b] = assembly.references.as_slice() else {
                 panic!("expected two axis references");
@@ -231,7 +224,7 @@ mod tests {
         for units_per_metre in [1.0, 1000.0] {
             let (mut assembly, _) = concentric_fixture();
             scale_assembly_lengths(&mut assembly, units_per_metre);
-            let length = length_scale(&assembly);
+            let length = concentric_length(&assembly);
             let [a, b] = assembly.references.as_slice() else {
                 panic!("expected two axis references");
             };

@@ -1,11 +1,31 @@
 use crate::Pose;
-use crate::geometry::{Tangent, add, cross, dot, rotate, scaled_difference, subtract, unit};
+use crate::geometry::{
+    TANGENT_DIMENSION, Tangent, add, cross, dot, rotate, scaled_difference, subtract, unit,
+};
 
 pub(super) struct Evaluation {
     pub residual: f64,
     pub jacobian_a: Tangent,
     pub jacobian_b: Tangent,
     pub linear_deviation: f64,
+}
+
+/// Evaluate a rigidly invariant distance in the endpoints' common local frame.
+pub(super) fn evaluate_local(
+    origin: [f64; 3],
+    normal: [f64; 3],
+    point: [f64; 3],
+    distance: f64,
+    length: f64,
+) -> Evaluation {
+    let separation = scaled_difference(point, origin, length);
+    let residual = dot(unit(normal), separation) - distance / length;
+    Evaluation {
+        residual,
+        jacobian_a: [0.0; TANGENT_DIMENSION],
+        jacobian_b: [0.0; TANGENT_DIMENSION],
+        linear_deviation: length * residual,
+    }
 }
 
 /// Evaluate the signed point-to-plane row for two independently moving endpoints.
@@ -53,7 +73,7 @@ pub(super) fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::{TANGENT_DIMENSION, apply_increment};
+    use crate::geometry::apply_increment;
 
     #[test]
     fn shoulder_endpoint_jacobians_match_pose_finite_differences_in_both_units() {

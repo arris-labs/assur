@@ -1,12 +1,180 @@
 use assur::{
-    Mate, MixedAssembly, Placements, Pose, PoseError, Reference, ReferenceKind, ValidationError,
+    InconclusiveReason, Mate, MixedAssembly, Placements, Pose, PoseError, Reference, ReferenceKind,
+    SolveOptions, SolveOutcome, ValidationError, solve_mixed,
 };
 use assur_check::{CheckError, check_mixed};
+use std::f64::consts::PI;
 
 #[path = "../../../tests/fixtures/shoulder.rs"]
 mod support;
 
 use support::{scale_mixed_assembly_lengths, scale_pose_lengths, shoulder_fixture};
+
+const ZERO_BUDGET: SolveOptions = SolveOptions { max_iterations: 0 };
+
+#[test]
+fn solves_the_mixed_mates_and_passes_the_independent_checker() {
+    for scale in [1.0, 1000.0] {
+        for distance in [0.0, -1.0] {
+            let (mut assembly, _) = shoulder_fixture();
+            target(&mut assembly).distance = distance;
+            scale_mixed_assembly_lengths(&mut assembly, scale);
+            let solution = solve_mixed(&assembly, SolveOptions::default()).unwrap();
+            assert_eq!(solution.outcome, SolveOutcome::Satisfied);
+            assert_eq!(solution.placements[&10], assembly.bodies[0].pose);
+            let shaft = solution.placements[&20];
+            assert_eq!(shaft.validate(), Ok(()));
+            let [x, y, z] = shaft.translation;
+            let tolerance = assembly.tolerances.linear;
+            assert!((x - 5.0 * scale).hypot(y) <= tolerance);
+            assert!((z - (2.0 + distance) * scale).abs() <= tolerance);
+
+            let [axis, seat] = solution.mates.as_slice() else {
+                panic!("expected two measurements");
+            };
+            assert_eq!((axis.mate, seat.mate), (100, 101));
+            assert_eq!(
+                (seat.reference_a, seat.reference_b, seat.body_a, seat.body_b),
+                (12, 22, 10, 20)
+            );
+            assert!(axis.linear_deviation.unwrap() <= tolerance);
+            assert!(axis.angular_deviation.unwrap() <= assembly.tolerances.angular);
+            assert!(seat.linear_deviation.unwrap().abs() <= tolerance);
+            assert_eq!(seat.angular_deviation, None);
+            assert!(axis.satisfied && seat.satisfied);
+
+            let freedom = solution.freedom.unwrap();
+            assert_eq!((freedom.rank, freedom.mechanism_dof), (5, 1));
+            assert_eq!(freedom.body_dof, [(10, 0), (20, 1)].into());
+            let checked = check_mixed(&assembly, &solution.placements).unwrap();
+            assert!(checked.is_satisfied());
+            assert!(checked.mates.iter().all(|mate| mate.satisfied));
+        }
+    }
+}
+
+#[test]
+fn measures_the_authored_placement_with_zero_trial_budget() {
+    for scale in [1.0, 1000.0] {
+        let (mut assembly, _) = shoulder_fixture();
+        scale_mixed_assembly_lengths(&mut assembly, scale);
+        assembly.mates.reverse();
+        let solution = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+        assert_eq!(
+            solution.outcome,
+            SolveOutcome::Inconclusive(InconclusiveReason::IterationLimit)
+        );
+        assert_eq!(solution.placements, authored_placements(&assembly));
+        assert_eq!(solution.freedom, None);
+        let [axis, seat] = solution.mates.as_slice() else {
+            panic!("expected two measurements");
+        };
+        assert_eq!((axis.mate, seat.mate), (100, 101));
+        assert!((axis.linear_deviation.unwrap() / scale - 5.0_f64.sqrt()).abs() < 1e-14);
+        assert!((axis.angular_deviation.unwrap() - PI / 6.0).abs() < 1e-14);
+        assert!((seat.linear_deviation.unwrap() / scale - 2.0).abs() < 1e-14);
+        assert_eq!(seat.angular_deviation, None);
+        assert!(!axis.satisfied && !seat.satisfied);
+        let checked = check_mixed(&assembly, &solution.placements).unwrap();
+        assert!(checked.grounded_violations.is_empty());
+        assert_eq!(
+            checked
+                .mates
+                .iter()
+                .map(|mate| (mate.mate, mate.satisfied))
+                .collect::<Vec<_>>(),
+            [(100, false), (101, false)]
+        );
+    }
+}
+
+#[test]
+fn reports_freedom_for_a_shoulder_with_distinct_or_shared_bodies() {
+    for scale in [1.0, 1000.0] {
+        let (mut assembly, _) = shoulder_fixture();
+        assembly.mates.remove(0);
+        scale_mixed_assembly_lengths(&mut assembly, scale);
+        let solution = solve_mixed(&assembly, SolveOptions::default()).unwrap();
+        assert_eq!(solution.outcome, SolveOutcome::Satisfied);
+        let freedom = solution.freedom.unwrap();
+        assert_eq!((freedom.rank, freedom.mechanism_dof), (1, 5));
+        assert_eq!(freedom.body_dof, [(10, 0), (20, 5)].into());
+        assert!(
+            check_mixed(&assembly, &solution.placements)
+                .unwrap()
+                .is_satisfied()
+        );
+
+        plane(&mut assembly).body = 20;
+        point(&mut assembly).point = [scale, -3.0 * scale, 4.0 * scale];
+        target(&mut assembly).distance = 2.0 * scale;
+        let solution = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+        assert_eq!(solution.outcome, SolveOutcome::Satisfied);
+        assert_eq!(solution.placements, authored_placements(&assembly));
+        assert_eq!(
+            (solution.mates[0].body_a, solution.mates[0].body_b),
+            (20, 20)
+        );
+        assert_eq!(solution.mates[0].linear_deviation, Some(0.0));
+        let freedom = solution.freedom.unwrap();
+        assert_eq!((freedom.rank, freedom.mechanism_dof), (0, 6));
+        assert_eq!(freedom.body_dof, [(10, 0), (20, 6)].into());
+        assert!(
+            check_mixed(&assembly, &solution.placements)
+                .unwrap()
+                .is_satisfied()
+        );
+    }
+}
+
+#[test]
+fn applies_each_mates_inclusive_tolerances() {
+    for scale in [1.0, 1000.0] {
+        let (mut assembly, _) = shoulder_fixture();
+        for reference in &mut assembly.references {
+            match reference {
+                Reference::Axis(axis) => axis.origin = [0.0; 3],
+                Reference::Plane(plane) => plane.origin = [0.0; 3],
+                Reference::Point(_) => {}
+            }
+        }
+        scale_mixed_assembly_lengths(&mut assembly, scale);
+        let linear = assembly.tolerances.linear;
+        let outside = f64::from_bits(linear.to_bits() + 1);
+        for (x, z, expected) in [
+            (linear, 0.0, [true, true]),
+            (outside, 0.0, [false, true]),
+            (0.0, linear, [true, true]),
+            (0.0, -linear, [true, true]),
+            (0.0, outside, [true, false]),
+            (0.0, -outside, [true, false]),
+        ] {
+            assembly.bodies[1].pose = Pose {
+                translation: [x, 0.0, z],
+                ..Pose::IDENTITY
+            };
+            let report = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+            let [axis, seat] = report.mates.as_slice() else {
+                panic!("expected two measurements");
+            };
+            assert_eq!([axis.satisfied, seat.satisfied], expected);
+            assert_eq!(axis.linear_deviation, Some(x));
+            assert_eq!(seat.linear_deviation, Some(z));
+        }
+        assembly.bodies[1].pose = Pose {
+            rotation: [0.0, 1.0, 0.0, 0.0],
+            ..Pose::IDENTITY
+        };
+        for (bound, satisfied) in [(PI, true), (f64::from_bits(PI.to_bits() - 1), false)] {
+            assembly.tolerances.angular = bound;
+            let report = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+            assert_eq!(report.mates[0].angular_deviation, Some(PI));
+            assert_eq!(report.mates[0].satisfied, satisfied);
+            assert_eq!(report.mates[1].angular_deviation, None);
+            assert!(report.mates[1].satisfied);
+        }
+    }
+}
 
 #[test]
 fn measures_the_authored_candidates_in_both_unit_systems() {
@@ -118,17 +286,25 @@ fn normal_direction_controls_the_sign_of_distance() {
                 ..Pose::IDENTITY
             },
         );
+        assembly.bodies[1].pose = placements[&20];
         plane(&mut assembly).normal[2] = f64::MAX;
         assert!(check_mixed(&assembly, &placements).unwrap().is_satisfied());
+        let aligned = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+        assert!(aligned.mates[1].satisfied);
 
         plane(&mut assembly).normal[2] = -f64::from_bits(1);
         let reversed = check_mixed(&assembly, &placements).unwrap();
         assert!(reversed.mates[0].satisfied);
         assert!(!reversed.mates[1].satisfied);
         assert_eq!(reversed.mates[1].linear_deviation, -2.0 * scale);
+        let reversed = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+        assert!(!reversed.mates[1].satisfied);
+        assert!((reversed.mates[1].linear_deviation.unwrap() / scale + 2.0).abs() < 1e-14);
 
         target(&mut assembly).distance = -scale;
         assert!(check_mixed(&assembly, &placements).unwrap().is_satisfied());
+        let reversed = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+        assert!(reversed.mates[1].satisfied);
     }
 }
 
@@ -171,6 +347,10 @@ fn preserves_the_local_offset_at_a_large_common_translation() {
     let report = check_mixed(&assembly, &authored_placements(&assembly)).unwrap();
     assert_eq!(report.mates[0].linear_deviation, 1.0);
     assert!(!report.is_satisfied());
+    let solution = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+    assert_eq!(solution.placements, authored_placements(&assembly));
+    assert_eq!(solution.mates[0].linear_deviation, Some(1.0));
+    assert!(!solution.mates[0].satisfied);
 }
 
 #[test]
@@ -204,6 +384,11 @@ fn reports_out_of_range_signed_errors_by_mate_id() {
         check_mixed(&assembly, &placements),
         Err(CheckError::NonFiniteMeasurement { mate: 101 }),
     );
+    let solution = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+    assert_eq!(solution.placements, placements);
+    assert_eq!(solution.mates[0].mate, 101);
+    assert_eq!(solution.mates[0].linear_deviation, None);
+    assert!(!solution.mates[0].satisfied);
     target(&mut assembly).distance = f64::MAX;
     let report = check_mixed(&assembly, &placements).unwrap();
     assert_eq!(report.mates[0].linear_deviation, f64::MAX);
@@ -253,6 +438,7 @@ fn rejects_malformed_records_with_caller_ids() {
     let placements = authored_placements(&authored);
     let verify = |assembly: &MixedAssembly, error| {
         assert_eq!(assembly.validate(), Err(error));
+        assert_eq!(solve_mixed(assembly, ZERO_BUDGET), Err(error));
         assert_eq!(
             check_mixed(assembly, &placements),
             Err(CheckError::InvalidAssembly(error))

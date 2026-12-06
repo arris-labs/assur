@@ -87,7 +87,7 @@ Record the signed-distance, row assembly, scaling and report contracts in
   Use the common local frame for endpoints owned by the same body.
   Exercise the known candidates, common-translation precision and malformed
   records below. Run `cargo test --locked -p assur-check --test shoulder`.
-- [ ] Step 3 **[3]** — Wire mixed assembly solving into `src/solve.rs`.
+- [x] Step 3 **[3]** — Wire mixed assembly solving into `src/solve.rs`.
   Reuse one batch loop for both solve entry points. Build rows and residuals
   in the same mate ID order with six concentric rows and one shoulder row
   per evaluated mate. Keep free-body columns in body ID order and omit

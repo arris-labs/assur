@@ -13,7 +13,6 @@ mod fixture;
 
 mod geometry;
 mod model;
-#[cfg(test)]
 mod shoulder;
 mod solve;
 
@@ -24,6 +23,7 @@ pub use model::{
 };
 pub use solve::{
     FreedomReport, InconclusiveReason, MateReport, SolveOptions, SolveOutcome, SolveReport, solve,
+    solve_mixed,
 };
 
 #[cfg(feature = "python")]

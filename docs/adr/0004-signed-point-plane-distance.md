@@ -68,10 +68,13 @@ measurement returns an error naming the mate.
 The housing shoulder plane runs through `(5, 0, 2)` with normal +Z.
 An aligned shaft with its seat point at z = 3 has signed deviation +1
 at target 0, while z = 1 gives −1. Target −1 seats the shaft at z = 1
-and leaves its spin freedom. At a shared world z of `2^53`, a one-unit
-local offset along +Z gives a deviation of +1 at a zero target.
+and leaves its spin freedom. The mixed solve has rank 5 in metres and
+millimetres. The isolated shoulder has rank 1 with one grounded body
+and rank 0 with both endpoints on one free body. At a shared world z
+of `2^53`, a one-unit local offset along +Z gives a deviation of +1 at
+a zero target.
 [Shared fixture](../../tests/fixtures/shoulder.json) ·
-[Checker tests](../../crates/assur-check/tests/shoulder.rs)
+[Solve and checker tests](../../crates/assur-check/tests/shoulder.rs)
 
 The derivative test rotates both endpoints, gives each a nonzero local
 offset, and evaluates a displaced point with a tangential component of
