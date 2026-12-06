@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 #[allow(dead_code)]
 #[path = "concentric.rs"]
-mod concentric;
+pub mod concentric;
 
 pub use concentric::scale_pose_lengths;
 use concentric::{PoseRecord, concentric_fixture};

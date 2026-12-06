@@ -98,7 +98,7 @@ Record the signed-distance, row assembly, scaling and report contracts in
   diagnostics, the zero trial budget, and checker verdicts on solver
   placements. Run `cargo test --locked -p assur-check --test shoulder`
   and `cargo test --locked -p assur --lib`.
-- [ ] Step 4 **[2]** — Extend
+- [x] Step 4 **[2]** — Extend
   `crates/assur-check/examples/report-parity.rs` with mixed solved,
   zero-budget and corrupted-candidate cases. Assert checker verdicts by
   mate ID, and exercise canonical placement bytes, signed diagnostics
@@ -142,6 +142,15 @@ Use the focused checks from the steps. Verify the Rust 1.85 baseline with
 `cargo +1.85.0 test --locked --workspace --all-features`. The shared gate
 also covers the `wasm32-unknown-unknown` core build. Carry the focused and
 gate results into the roadmap at retirement.
+
+Step 4 matched native and executed WASI replay bytes with Wasmtime 50.0.1.
+The digests cover the concentric and mixed reports together. The
+concentric cases alone reproduce the shaft alignment digests in the roadmap.
+
+| Units | Native and Wasm SHA-256 |
+| --- | --- |
+| Metres | `81377ca19fe22bb511d7879478da73548fbf95b330ce55efd0b19f256652d6f4` |
+| Millimetres | `8c4e326195ee92b49c03befad5544a8803240ed770801cc5bd3234bc9bbb6583` |
 
 ## Docs to update on completion
 
