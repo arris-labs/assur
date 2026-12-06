@@ -7,7 +7,7 @@ description = "Rigid-body assembly constraints for CAD and kinematics"
 license = "MIT OR Apache-2.0"
 documentation = "https://docs.rs/assur"
 readme = "README.md"
-include = ["/src/", "/tests/fixtures/concentric.*", "/README.md", "/LICENSE-*", "/pyproject.toml", "/assur.pyi"]
+include = ["/src/", "/tests/fixtures/concentric.*", "/tests/fixtures/shoulder.*", "/README.md", "/LICENSE-*", "/pyproject.toml", "/assur.pyi"]
 
 [workspace]
 members = ["crates/assur-check"]

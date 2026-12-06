@@ -18,8 +18,9 @@ mod shoulder;
 mod solve;
 
 pub use model::{
-    Assembly, AxisReference, Body, BodyId, ConcentricMate, MateId, Placements, Pose, PoseError,
-    ReferenceId, Tolerances, ValidationError,
+    Assembly, AxisReference, Body, BodyId, ConcentricMate, Mate, MateId, MixedAssembly, Placements,
+    PlaneReference, PointReference, Pose, PoseError, Reference, ReferenceId, ReferenceKind,
+    SignedPointPlaneDistanceMate, Tolerances, ValidationError,
 };
 pub use solve::{
     FreedomReport, InconclusiveReason, MateReport, SolveOptions, SolveOutcome, SolveReport, solve,

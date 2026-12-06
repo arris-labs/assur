@@ -75,7 +75,7 @@ Record the signed-distance, row assembly, scaling and report contracts in
   local offsets, rotated endpoints and an off-solution separation with a
   component tangent to the plane so the moving-normal derivative is
   exercised. Run `cargo test --locked -p assur --lib shoulder`.
-- [ ] Step 2 **[2]** — Add the public records and mixed validation in
+- [x] Step 2 **[2]** — Add the public records and mixed validation in
   `src/model.rs` and expose them in `src/lib.rs`. Add shared fixture data and
   the Rust reader at `tests/fixtures/shoulder.json` and
   `tests/fixtures/shoulder.rs`, reusing the authored concentric assembly.

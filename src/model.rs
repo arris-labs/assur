@@ -109,6 +109,112 @@ pub struct AxisReference {
     pub direction: [f64; 3],
 }
 
+/// A point in its owning body's coordinate frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointReference {
+    pub id: ReferenceId,
+    pub body: BodyId,
+    pub point: [f64; 3],
+}
+
+/// A directed plane in its owning body's coordinate frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaneReference {
+    pub id: ReferenceId,
+    pub body: BodyId,
+    pub origin: [f64; 3],
+    /// A finite, nonzero normal. Its magnitude is ignored.
+    pub normal: [f64; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reference {
+    Axis(AxisReference),
+    Plane(PlaneReference),
+    Point(PointReference),
+}
+
+impl Reference {
+    pub fn id(&self) -> ReferenceId {
+        match self {
+            Self::Axis(axis) => axis.id,
+            Self::Plane(plane) => plane.id,
+            Self::Point(point) => point.id,
+        }
+    }
+
+    pub fn body(&self) -> BodyId {
+        match self {
+            Self::Axis(axis) => axis.body,
+            Self::Plane(plane) => plane.body,
+            Self::Point(point) => point.body,
+        }
+    }
+
+    pub fn kind(&self) -> ReferenceKind {
+        match self {
+            Self::Axis(_) => ReferenceKind::Axis,
+            Self::Plane(_) => ReferenceKind::Plane,
+            Self::Point(_) => ReferenceKind::Point,
+        }
+    }
+
+    fn validate_geometry(self) -> Result<(), ValidationError> {
+        use ValidationError::*;
+        match self {
+            Self::Axis(axis) => {
+                let reference = axis.id;
+                if !axis.origin.into_iter().all(f64::is_finite) {
+                    return Err(NonFiniteAxisOrigin { reference });
+                }
+                if !axis.direction.into_iter().all(f64::is_finite) {
+                    return Err(NonFiniteAxisDirection { reference });
+                }
+                if axis.direction == [0.0; 3] {
+                    return Err(ZeroAxisDirection { reference });
+                }
+            }
+            Self::Plane(plane) => {
+                let reference = plane.id;
+                if !plane.origin.into_iter().all(f64::is_finite) {
+                    return Err(NonFinitePlaneOrigin { reference });
+                }
+                if !plane.normal.into_iter().all(f64::is_finite) {
+                    return Err(NonFinitePlaneNormal { reference });
+                }
+                if plane.normal == [0.0; 3] {
+                    return Err(ZeroPlaneNormal { reference });
+                }
+            }
+            Self::Point(point) => {
+                if !point.point.into_iter().all(f64::is_finite) {
+                    return Err(NonFinitePoint {
+                        reference: point.id,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReferenceKind {
+    Axis,
+    Plane,
+    Point,
+}
+
+impl fmt::Display for ReferenceKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Axis => "axis",
+            Self::Plane => "plane",
+            Self::Point => "point",
+        })
+    }
+}
+
 /// Require two directed axes to lie on the same line and point the same way.
 #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -116,6 +222,39 @@ pub struct ConcentricMate {
     pub id: MateId,
     pub reference_a: ReferenceId,
     pub reference_b: ReferenceId,
+}
+
+/// Set a point's signed distance from a plane with a directed normal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SignedPointPlaneDistanceMate {
+    pub id: MateId,
+    pub plane: ReferenceId,
+    pub point: ReferenceId,
+    /// Finite target in the assembly's length units, positive along the normal.
+    pub distance: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mate {
+    Concentric(ConcentricMate),
+    SignedPointPlaneDistance(SignedPointPlaneDistanceMate),
+}
+
+impl Mate {
+    pub fn id(&self) -> MateId {
+        match self {
+            Self::Concentric(mate) => mate.id,
+            Self::SignedPointPlaneDistance(mate) => mate.id,
+        }
+    }
+
+    fn endpoints(self) -> [(ReferenceId, ReferenceKind); 2] {
+        use ReferenceKind::*;
+        match self {
+            Self::Concentric(mate) => [(mate.reference_a, Axis), (mate.reference_b, Axis)],
+            Self::SignedPointPlaneDistance(mate) => [(mate.plane, Plane), (mate.point, Point)],
+        }
+    }
 }
 
 #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
@@ -139,64 +278,104 @@ pub struct Assembly {
 impl Assembly {
     /// Validate the authored records before computing geometry.
     pub fn validate(&self) -> Result<(), ValidationError> {
-        if !self.tolerances.linear.is_finite() || self.tolerances.linear <= 0.0 {
-            return Err(ValidationError::InvalidLinearTolerance);
-        }
-        if !self.tolerances.angular.is_finite() || self.tolerances.angular <= 0.0 {
-            return Err(ValidationError::InvalidAngularTolerance);
-        }
+        validate_assembly(
+            &self.bodies,
+            self.references.iter().copied().map(Reference::Axis),
+            self.mates.iter().copied().map(Mate::Concentric),
+            self.tolerances,
+        )
+    }
+}
 
-        let mut body_ids = BTreeSet::new();
-        for body in &self.bodies {
-            if !body_ids.insert(body.id) {
-                return Err(ValidationError::DuplicateBody { body: body.id });
-            }
-            body.pose
-                .validate()
-                .map_err(|error| ValidationError::InvalidPose {
-                    body: body.id,
-                    error,
-                })?;
-        }
+/// An assembly with a shared ID namespace across reference kinds and across mate kinds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MixedAssembly {
+    pub bodies: Vec<Body>,
+    pub references: Vec<Reference>,
+    pub mates: Vec<Mate>,
+    pub tolerances: Tolerances,
+}
 
-        let mut reference_ids = BTreeSet::new();
-        for axis in &self.references {
-            if !reference_ids.insert(axis.id) {
-                return Err(ValidationError::DuplicateReference { reference: axis.id });
-            }
-            if !body_ids.contains(&axis.body) {
-                return Err(ValidationError::MissingBody {
-                    reference: axis.id,
-                    body: axis.body,
+impl MixedAssembly {
+    /// Validate the authored records and each mate's endpoint kinds.
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        validate_assembly(
+            &self.bodies,
+            self.references.iter().copied(),
+            self.mates.iter().copied(),
+            self.tolerances,
+        )
+    }
+}
+
+fn validate_assembly(
+    bodies: &[Body],
+    references: impl Iterator<Item = Reference>,
+    mates: impl Iterator<Item = Mate>,
+    tolerances: Tolerances,
+) -> Result<(), ValidationError> {
+    use ValidationError::*;
+    if !tolerances.linear.is_finite() || tolerances.linear <= 0.0 {
+        return Err(InvalidLinearTolerance);
+    }
+    if !tolerances.angular.is_finite() || tolerances.angular <= 0.0 {
+        return Err(InvalidAngularTolerance);
+    }
+
+    let mut body_ids = BTreeSet::new();
+    for body in bodies {
+        if !body_ids.insert(body.id) {
+            return Err(DuplicateBody { body: body.id });
+        }
+        body.pose.validate().map_err(|error| InvalidPose {
+            body: body.id,
+            error,
+        })?;
+    }
+
+    let mut kinds = BTreeMap::new();
+    for reference in references {
+        let id = reference.id();
+        if kinds.insert(id, reference.kind()).is_some() {
+            return Err(DuplicateReference { reference: id });
+        }
+        let body = reference.body();
+        if !body_ids.contains(&body) {
+            return Err(MissingBody {
+                reference: id,
+                body,
+            });
+        }
+        reference.validate_geometry()?;
+    }
+
+    let mut mate_ids = BTreeSet::new();
+    for mate in mates {
+        let id = mate.id();
+        if !mate_ids.insert(id) {
+            return Err(DuplicateMate { mate: id });
+        }
+        for (reference, expected) in mate.endpoints() {
+            let actual = *kinds.get(&reference).ok_or(MissingReference {
+                mate: id,
+                reference,
+            })?;
+            if actual != expected {
+                return Err(WrongReferenceKind {
+                    mate: id,
+                    reference,
+                    expected,
+                    actual,
                 });
             }
-            if !axis.origin.into_iter().all(f64::is_finite) {
-                return Err(ValidationError::NonFiniteAxisOrigin { reference: axis.id });
-            }
-            if !axis.direction.into_iter().all(f64::is_finite) {
-                return Err(ValidationError::NonFiniteAxisDirection { reference: axis.id });
-            }
-            if axis.direction == [0.0; 3] {
-                return Err(ValidationError::ZeroAxisDirection { reference: axis.id });
+        }
+        if let Mate::SignedPointPlaneDistance(shoulder) = mate {
+            if !shoulder.distance.is_finite() {
+                return Err(NonFiniteDistance { mate: id });
             }
         }
-
-        let mut mate_ids = BTreeSet::new();
-        for mate in &self.mates {
-            if !mate_ids.insert(mate.id) {
-                return Err(ValidationError::DuplicateMate { mate: mate.id });
-            }
-            for reference in [mate.reference_a, mate.reference_b] {
-                if !reference_ids.contains(&reference) {
-                    return Err(ValidationError::MissingReference {
-                        mate: mate.id,
-                        reference,
-                    });
-                }
-            }
-        }
-        Ok(())
     }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -226,12 +405,33 @@ pub enum ValidationError {
     ZeroAxisDirection {
         reference: ReferenceId,
     },
+    NonFinitePoint {
+        reference: ReferenceId,
+    },
+    NonFinitePlaneOrigin {
+        reference: ReferenceId,
+    },
+    NonFinitePlaneNormal {
+        reference: ReferenceId,
+    },
+    ZeroPlaneNormal {
+        reference: ReferenceId,
+    },
+    NonFiniteDistance {
+        mate: MateId,
+    },
     DuplicateMate {
         mate: MateId,
     },
     MissingReference {
         mate: MateId,
         reference: ReferenceId,
+    },
+    WrongReferenceKind {
+        mate: MateId,
+        reference: ReferenceId,
+        expected: ReferenceKind,
+        actual: ReferenceKind,
     },
 }
 
@@ -265,6 +465,42 @@ impl fmt::Display for ValidationError {
             Self::ZeroAxisDirection { reference } => write!(
                 formatter,
                 "axis direction for reference {reference} must be nonzero"
+            ),
+            Self::NonFinitePoint { reference } => {
+                write!(
+                    formatter,
+                    "point coordinates for reference {reference} must be finite"
+                )
+            }
+            Self::NonFinitePlaneOrigin { reference } => {
+                write!(
+                    formatter,
+                    "plane origin for reference {reference} must be finite"
+                )
+            }
+            Self::NonFinitePlaneNormal { reference } => {
+                write!(
+                    formatter,
+                    "plane normal for reference {reference} must be finite"
+                )
+            }
+            Self::ZeroPlaneNormal { reference } => {
+                write!(
+                    formatter,
+                    "plane normal for reference {reference} must be nonzero"
+                )
+            }
+            Self::NonFiniteDistance { mate } => {
+                write!(formatter, "distance for mate {mate} must be finite")
+            }
+            Self::WrongReferenceKind {
+                mate,
+                reference,
+                expected,
+                actual,
+            } => write!(
+                formatter,
+                "mate {mate} expects {expected} reference {reference}, which is {actual}"
             ),
             Self::DuplicateMate { mate } => write!(formatter, "duplicate mate {mate}"),
             Self::MissingReference { mate, reference } => {

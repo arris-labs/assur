@@ -56,7 +56,10 @@ deviation is outside floating-point range, the solver can still use a
 finite scaled row and residual. It reports an absent deviation and
 retains the last accepted finite placements. The independent checker
 projects the relative rotated geometry onto the transformed plane
-normal in caller units and subtracts the target. An out-of-range checker
+normal in caller units and subtracts the target. Endpoints on one body are
+measured in their common local frame. If an intermediate calculation
+overflows, the checker retries with lengths scaled by a power of two and
+converts the signed error back to caller units. An out-of-range checker
 measurement returns an error naming the mate.
 [Independent checker contract](0002-independent-checker.md)
 
@@ -67,6 +70,8 @@ An aligned shaft with its seat point at z = 3 has signed deviation +1
 at target 0, while z = 1 gives −1. Target −1 seats the shaft at z = 1
 and leaves its spin freedom. At a shared world z of `2^53`, a one-unit
 local offset along +Z gives a deviation of +1 at a zero target.
+[Shared fixture](../../tests/fixtures/shoulder.json) ·
+[Checker tests](../../crates/assur-check/tests/shoulder.rs)
 
 The derivative test rotates both endpoints, gives each a nonzero local
 offset, and evaluates a displaced point with a tangential component of

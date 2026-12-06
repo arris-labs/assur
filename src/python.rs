@@ -172,6 +172,24 @@ fn validation_error(py: Python<'_>, error: AssemblyValidationError) -> PyResult<
         ZeroAxisDirection { reference } => {
             ("zero_axis_direction", None, Some(reference), None, None)
         }
+        NonFinitePoint { reference } => ("nonfinite_point", None, Some(reference), None, None),
+        NonFinitePlaneOrigin { reference } => {
+            ("nonfinite_plane_origin", None, Some(reference), None, None)
+        }
+        NonFinitePlaneNormal { reference } => {
+            ("nonfinite_plane_normal", None, Some(reference), None, None)
+        }
+        ZeroPlaneNormal { reference } => ("zero_plane_normal", None, Some(reference), None, None),
+        NonFiniteDistance { mate } => ("nonfinite_distance", None, None, Some(mate), None),
+        WrongReferenceKind {
+            mate, reference, ..
+        } => (
+            "wrong_reference_kind",
+            None,
+            Some(reference),
+            Some(mate),
+            None,
+        ),
         DuplicateMate { mate } => ("duplicate_mate", None, None, Some(mate), None),
         MissingReference { mate, reference } => {
             ("missing_reference", None, Some(reference), Some(mate), None)
