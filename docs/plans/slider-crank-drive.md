@@ -119,7 +119,7 @@ open Cycle 2 integration criterion. [Charter](../../SEED.md#cycle-2--drive-a-clo
   poses and retain existing shoulder attribution. Run
   `cargo test --locked -p assur --lib` and
   `cargo check --locked --workspace --all-features`.
-- [ ] Step 3 **[2]** — Extend `assur-check::check_mixed` to measure
+- [x] Step 3 **[2]** — Extend `assur-check::check_mixed` to measure
   revolute and slider fits from the caller's placements in the
   [independent checker](../../crates/assur-check/src/lib.rs). Deliver
   `crates/assur-check/tests/slider_crank.rs` with analytic, batch and
@@ -276,6 +276,17 @@ between a revolute axial gap and slider twist. The workspace tests
 also verify existing shoulder attribution. The checker returns a
 typed unsupported-mate error for the new joint kinds until Step 3
 adds its independent measurements.
+
+## Step 3 evidence
+
+The independent checker measures revolute origin gaps and directed axis
+angles, and slider lateral gaps and relative quaternion angles. It accepts
+analytic poses at ±π/2 and both folds in metres and millimetres. Independent
+and batch deviations agree to within `1e-12 m` (`1e-9 mm`) and `1e-12 rad`
+at the perturbed starting pose and the solved pose. The two corruptions
+identify exactly the expected joints. The checks also exercise a slider
+with nonzero local offsets and composed body and attachment orientations.
+[Checker tests](../../crates/assur-check/tests/slider_crank.rs)
 
 ## Acceptance
 

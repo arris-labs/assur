@@ -3,9 +3,9 @@
 #![forbid(unsafe_code)]
 
 use assur::{
-    Assembly, AxisReference, Body, BodyId, Mate, MateId, MixedAssembly, Placements, PlaneReference,
-    PointReference, Pose, PoseError, Reference, ReferenceId, ReferenceKind, Tolerances,
-    ValidationError,
+    Assembly, AxisReference, Body, BodyId, FrameReference, Mate, MateId, MixedAssembly, Placements,
+    PlaneReference, PointReference, Pose, PoseError, Reference, ReferenceId, ReferenceKind,
+    Tolerances, ValidationError,
 };
 use std::{collections::BTreeMap, error::Error, fmt};
 
@@ -58,10 +58,13 @@ pub struct MixedMateMeasurement {
     pub reference_b: ReferenceId,
     pub body_a: BodyId,
     pub body_b: BodyId,
-    /// Axis line distance for concentric mates or signed error from the target
-    /// for point-to-plane mates, in assembly units.
+    /// Axis line distance for concentric mates, signed target error for
+    /// point-to-plane mates, origin gap for revolutes or lateral gap from
+    /// frame A's +X for sliders, in assembly units.
     pub linear_deviation: f64,
-    /// Angle between directed axes in radians, present for concentric mates.
+    /// Directed axis angle for concentric mates and revolutes, or full
+    /// relative orientation angle for sliders, in radians in `[0, π]`.
+    /// Point-to-plane mates have no angular deviation.
     pub angular_deviation: Option<f64>,
     pub satisfied: bool,
 }
@@ -88,7 +91,6 @@ pub enum CheckError {
     UnknownPlacement { body: BodyId },
     InvalidPlacement { body: BodyId, error: PoseError },
     NonFiniteMeasurement { mate: MateId },
-    UnsupportedMate { mate: MateId },
 }
 
 impl fmt::Display for CheckError {
@@ -107,9 +109,6 @@ impl fmt::Display for CheckError {
             ),
             Self::NonFiniteMeasurement { mate } => {
                 write!(formatter, "measurement for mate {mate} is out of range")
-            }
-            Self::UnsupportedMate { mate } => {
-                write!(formatter, "checker does not support mate {mate}")
             }
         }
     }
@@ -150,12 +149,13 @@ pub fn check(assembly: &Assembly, placements: &Placements) -> Result<CheckReport
                 ))
         });
         let (a, b) = (a?, b?);
-        measurements.push(measure_concentric(
+        measurements.push(measure_axis_mate(
             mate.id,
             a,
             b,
             placements,
             assembly.tolerances,
+            AxisFit::Concentric,
         )?);
     }
 
@@ -201,13 +201,18 @@ pub fn check_mixed(
             Reference::Axis(axis) => Ok(axis),
             other => Err(wrong_kind(other, ReferenceKind::Axis)),
         };
+        let frame = |id| match reference(id)? {
+            Reference::Frame(frame) => Ok(frame),
+            other => Err(wrong_kind(other, ReferenceKind::Frame)),
+        };
         let measurement = match mate {
-            Mate::Concentric(mate) => measure_concentric(
+            Mate::Concentric(mate) => measure_axis_mate(
                 mate.id,
                 axis(mate.reference_a)?,
                 axis(mate.reference_b)?,
                 placements,
                 assembly.tolerances,
+                AxisFit::Concentric,
             )?
             .into(),
             Mate::SignedPointPlaneDistance(mate) => {
@@ -235,9 +240,23 @@ pub fn check_mixed(
                     satisfied: linear_deviation.abs() <= assembly.tolerances.linear,
                 }
             }
-            Mate::Revolute(_) | Mate::Slider(_) => {
-                return Err(CheckError::UnsupportedMate { mate: mate.id() });
-            }
+            Mate::Revolute(mate) => measure_axis_mate(
+                mate.id,
+                axis(mate.reference_a)?,
+                axis(mate.reference_b)?,
+                placements,
+                assembly.tolerances,
+                AxisFit::Revolute,
+            )?
+            .into(),
+            Mate::Slider(mate) => measure_slider(
+                mate.id,
+                frame(mate.reference_a)?,
+                frame(mate.reference_b)?,
+                placements,
+                assembly.tolerances,
+            )?
+            .into(),
         };
         measurements.push(measurement);
     }
@@ -272,12 +291,18 @@ fn validate_placements(
     Ok(grounded_violations)
 }
 
-fn measure_concentric(
+enum AxisFit {
+    Concentric,
+    Revolute,
+}
+
+fn measure_axis_mate(
     mate: MateId,
     a: &AxisReference,
     b: &AxisReference,
     placements: &Placements,
     tolerances: Tolerances,
+    fit: AxisFit,
 ) -> Result<MateMeasurement, CheckError> {
     let pose_a = placement(placements, a.body)?;
     let pose_b = placement(placements, b.body)?;
@@ -285,20 +310,79 @@ fn measure_concentric(
     let (offset_b, direction_b) = rotated_axis(b, pose_b);
     let separation =
         relative_separation(pose_a.translation, pose_b.translation, offset_a, offset_b);
-    let linear_deviation = norm(cross(separation, direction_a));
+    let linear_deviation = match fit {
+        AxisFit::Concentric => norm(cross(separation, direction_a)),
+        AxisFit::Revolute => norm(separation),
+    };
     let angular_deviation = libm::atan2(
         norm(cross(direction_a, direction_b)),
         dot(direction_a, direction_b),
     );
+    joint_measurement(
+        mate,
+        (a.id, a.body),
+        (b.id, b.body),
+        linear_deviation,
+        angular_deviation,
+        tolerances,
+    )
+}
+
+fn measure_slider(
+    mate: MateId,
+    a: &FrameReference,
+    b: &FrameReference,
+    placements: &Placements,
+    tolerances: Tolerances,
+) -> Result<MateMeasurement, CheckError> {
+    let pose_a = placement(placements, a.body)?;
+    let pose_b = placement(placements, b.body)?;
+    let rotation_a = normalized_rotation(pose_a.rotation);
+    let rotation_b = normalized_rotation(pose_b.rotation);
+    let frame_a = compose_rotation(rotation_a, normalized_rotation(a.rotation));
+    let frame_b = compose_rotation(rotation_b, normalized_rotation(b.rotation));
+    let travel = unit(rotate(frame_a, [1.0, 0.0, 0.0]));
+    let linear_deviation = measure_at_scale(|scale| {
+        let offset_a = rotate(rotation_a, a.origin.map(|value| value * scale));
+        let offset_b = rotate(rotation_b, b.origin.map(|value| value * scale));
+        let translation_a = pose_a.translation.map(|value| value * scale);
+        let translation_b = pose_b.translation.map(|value| value * scale);
+        let separation = relative_separation(translation_a, translation_b, offset_a, offset_b);
+        norm(cross(separation, travel))
+    });
+
+    // Both quaternion signs represent the same orientation. The absolute
+    // scalar part selects the shortest rotation between the two frames.
+    let [w, x, y, z] = frame_a;
+    let [scalar, dx, dy, dz] = compose_rotation([w, -x, -y, -z], frame_b);
+    let angular_deviation = 2.0 * libm::atan2(norm([dx, dy, dz]), scalar.abs());
+    joint_measurement(
+        mate,
+        (a.id, a.body),
+        (b.id, b.body),
+        linear_deviation,
+        angular_deviation,
+        tolerances,
+    )
+}
+
+fn joint_measurement(
+    mate: MateId,
+    (reference_a, body_a): (ReferenceId, BodyId),
+    (reference_b, body_b): (ReferenceId, BodyId),
+    linear_deviation: f64,
+    angular_deviation: f64,
+    tolerances: Tolerances,
+) -> Result<MateMeasurement, CheckError> {
     if !linear_deviation.is_finite() || !angular_deviation.is_finite() {
         return Err(CheckError::NonFiniteMeasurement { mate });
     }
     Ok(MateMeasurement {
         mate,
-        reference_a: a.id,
-        reference_b: b.id,
-        body_a: a.body,
-        body_b: b.body,
+        reference_a,
+        reference_b,
+        body_a,
+        body_b,
         linear_deviation,
         angular_deviation,
         satisfied: linear_deviation <= tolerances.linear && angular_deviation <= tolerances.angular,
@@ -313,7 +397,7 @@ fn signed_point_plane_distance(
 ) -> Result<f64, CheckError> {
     let normal = unit(plane.normal);
     if plane.body == point.body {
-        return Ok(signed_error(|scale| {
+        return Ok(measure_at_scale(|scale| {
             let separation =
                 std::array::from_fn(|i| point.point[i] * scale - plane.origin[i] * scale);
             dot(normal, separation) - distance * scale
@@ -324,10 +408,10 @@ fn signed_point_plane_distance(
     // large world translations.
     let pose_a = placement(placements, plane.body)?;
     let pose_b = placement(placements, point.body)?;
-    let rotation_a = normalized_rotation(pose_a);
-    let rotation_b = normalized_rotation(pose_b);
+    let rotation_a = normalized_rotation(pose_a.rotation);
+    let rotation_b = normalized_rotation(pose_b.rotation);
     let normal = unit(rotate(rotation_a, normal));
-    Ok(signed_error(|scale| {
+    Ok(measure_at_scale(|scale| {
         let offset_a = rotate(rotation_a, plane.origin.map(|component| component * scale));
         let offset_b = rotate(rotation_b, point.point.map(|component| component * scale));
         let translation_a = pose_a.translation.map(|component| component * scale);
@@ -337,14 +421,14 @@ fn signed_point_plane_distance(
     }))
 }
 
-fn signed_error(error_at_scale: impl Fn(f64) -> f64) -> f64 {
-    let error = error_at_scale(1.0);
-    if error.is_finite() {
-        return error;
+fn measure_at_scale(measure: impl Fn(f64) -> f64) -> f64 {
+    let deviation = measure(1.0);
+    if deviation.is_finite() {
+        return deviation;
     }
-    // A scaled projection can recover a finite error after intermediate overflow.
+    // A scaled calculation can recover a finite deviation after intermediate overflow.
     const SCALE: f64 = 1.0 / 16.0;
-    error_at_scale(SCALE) / SCALE
+    measure(SCALE) / SCALE
 }
 
 fn relative_separation(
@@ -381,16 +465,28 @@ fn same_placement(candidate: Pose, authored: Pose) -> bool {
 }
 
 fn rotated_axis(axis: &AxisReference, pose: Pose) -> ([f64; 3], [f64; 3]) {
-    let rotation = normalized_rotation(pose);
+    let rotation = normalized_rotation(pose.rotation);
     let offset = rotate(rotation, axis.origin);
     let direction = unit(rotate(rotation, unit(axis.direction)));
     (offset, direction)
 }
 
-fn normalized_rotation(pose: Pose) -> [f64; 4] {
-    let [w, x, y, z] = pose.rotation;
+fn normalized_rotation(rotation: [f64; 4]) -> [f64; 4] {
+    let [w, x, y, z] = rotation;
     let inverse_norm = (w * w + x * x + y * y + z * z).sqrt().recip();
-    pose.rotation.map(|component| component * inverse_norm)
+    rotation.map(|component| component * inverse_norm)
+}
+
+fn compose_rotation([w_a, x_a, y_a, z_a]: [f64; 4], [w_b, x_b, y_b, z_b]: [f64; 4]) -> [f64; 4] {
+    let a = [x_a, y_a, z_a];
+    let b = [x_b, y_b, z_b];
+    let cross = cross(a, b);
+    [
+        w_a * w_b - dot(a, b),
+        w_a * x_b + w_b * x_a + cross[0],
+        w_a * y_b + w_b * y_a + cross[1],
+        w_a * z_b + w_b * z_a + cross[2],
+    ]
 }
 
 fn rotate([w, x, y, z]: [f64; 4], vector: [f64; 3]) -> [f64; 3] {
