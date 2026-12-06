@@ -133,6 +133,7 @@ class MixedAssembly:
 
 class SolveOutcome:
     Satisfied: ClassVar[SolveOutcome]
+    Conflict: ClassVar[SolveOutcome]
     Inconclusive: ClassVar[SolveOutcome]
 
 class InconclusiveReason:
@@ -170,6 +171,10 @@ class SolveReport:
     def outcome(self) -> SolveOutcome: ...
     @property
     def reason(self) -> InconclusiveReason | None: ...
+    @property
+    def conflict_mates(self) -> tuple[int, int] | None: ...
+    @property
+    def redundant_mates(self) -> dict[int, int]: ...
     @property
     def placements(self) -> dict[int, Pose]: ...
     @property

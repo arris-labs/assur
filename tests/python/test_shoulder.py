@@ -25,11 +25,10 @@ def read_shoulder():
     return json.loads(FIXTURE.with_name("shoulder.json").read_text(encoding="utf-8"))
 
 
-def make_assembly(records, shoulder, units_per_metre):
+def make_assembly(records, shoulder, units_per_metre, edits=()):
     scale_lengths(records, units_per_metre)
     plane = shoulder["plane"]
     point = shoulder["point"]
-    mate = shoulder["mate"]
     return MixedAssembly(
         bodies=tuple(
             Body(id=body["id"], pose=Pose(**body["pose"]), grounded=body["grounded"])
@@ -55,14 +54,34 @@ def make_assembly(records, shoulder, units_per_metre):
                 plane=mate["plane"],
                 point=mate["point"],
                 distance=mate["distance"] * units_per_metre,
-            ),
-            *(ConcentricMate(**mate) for mate in records["mates"]),
+            )
+            for mate in (shoulder["mate"], *edits)
+        ] + [
+            ConcentricMate(**mate) for mate in records["mates"]
         ],
         tolerances=Tolerances(**records["tolerances"]),
     )
 
 
 class ShoulderTests(unittest.TestCase):
+    def test_attribution(self):
+        for scale in (1, 1000):
+            shoulder = read_shoulder()
+            for edit in shoulder["edits"]:
+                assembly = make_assembly(read_fixture()["assembly"], shoulder, scale, [edit])
+                report = solve_mixed(assembly)
+                self.assertIsNone(report.reason)
+                if edit["id"] == 102:
+                    self.assertEqual(report.outcome, SolveOutcome.Satisfied)
+                    self.assertEqual(report.redundant_mates, {102: 101})
+                    self.assertIsNone(report.conflict_mates)
+                    self.assertEqual(report.freedom.mechanism_dof, 1)
+                else:
+                    self.assertEqual(report.outcome, SolveOutcome.Conflict)
+                    self.assertEqual(report.conflict_mates, (101, 103))
+                    self.assertEqual(report.redundant_mates, {})
+                    self.assertIsNone(report.freedom)
+
     def assert_mate_ids(self, report):
         self.assertEqual(
             [
@@ -140,6 +159,8 @@ class ShoulderTests(unittest.TestCase):
                 report = solve_mixed(assembly, max_iterations=0)
 
                 self.assertEqual(report.outcome, SolveOutcome.Inconclusive)
+                self.assertIsNone(report.conflict_mates)
+                self.assertEqual(report.redundant_mates, {})
                 self.assertEqual(report.reason, InconclusiveReason.IterationLimit)
                 self.assertIsNone(report.freedom)
                 for body in assembly.bodies:

@@ -2,6 +2,10 @@
   "plane": { "id": 12, "body": 10, "origin": [5, 0, 2], "normal": [0, 0, 1] },
   "point": { "id": 22, "body": 20, "point": [0, 0, 0] },
   "mate": { "id": 101, "plane": 12, "point": 22, "distance": 0 },
+  "edits": [
+    { "id": 102, "plane": 12, "point": 22, "distance": 0 },
+    { "id": 103, "plane": 12, "point": 22, "distance": 1 }
+  ],
   "candidates": [
     {
       "name": "seated",

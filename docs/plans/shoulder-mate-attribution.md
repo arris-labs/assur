@@ -21,7 +21,7 @@ Rust exhaustive matches and report struct literals require updates.
 - [x] Step 1 **[3]** — Define the ADR and implement the Rust certificate and
   redundancy report. Verify cutoff, zero budget, validation and ordering with
   the Rust 1.85 workspace tests.
-- [ ] Step 2 **[2]** — Expose and document the Python report, including typed
+- [x] Step 2 **[2]** — Expose and document the Python report, including typed
   stubs and installed-wheel regression coverage on CPython 3.10.
 - [ ] Step 3 **[2]** — Run the shared fixture and independent checker in both
   units. Verify native/Wasm parity and the shared gate.

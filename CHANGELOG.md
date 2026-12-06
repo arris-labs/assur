@@ -21,6 +21,11 @@
   signed angle and release it at the driven pose. Rejected steps report
   their reason and preserve the last accepted pose for retry.
 
+- Added duplicate shoulder attribution and proven shoulder conflict pairs
+  to Rust and Python mixed solve reports. Update exhaustive Rust
+  `SolveOutcome` matches for `Conflict` and provide `redundant_mates` in
+  Rust `SolveReport` struct literals.
+
 ## 0.1.0
 
 - Added `coincident_point_translation(fixed, moving)` to the Rust crate
