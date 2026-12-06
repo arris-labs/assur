@@ -25,6 +25,9 @@
   to Rust and Python mixed solve reports. Update exhaustive Rust
   `SolveOutcome` matches for `Conflict` and provide `redundant_mates` in
   Rust `SolveReport` struct literals.
+- Added `FreedomReport.floating_components` in Rust and Python. Each entry
+  lists the component's body IDs and reports common rigid and internal DoF.
+  Supply `floating_components` in Rust `FreedomReport` struct literals.
 
 ## 0.1.0
 

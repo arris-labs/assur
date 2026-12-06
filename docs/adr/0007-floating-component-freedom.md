@@ -10,7 +10,7 @@ Each floating component has six common rigid motions. To measure
 internal freedom, use the component's Jacobian columns with the
 lowest-ID body's block omitted. This fixes a frame for the rank
 calculation without changing any placement or iteration. Use the
-existing assembly-wide row scaling, pivot rule and rank cutoff from
+existing assembly-wide Jacobian scale, pivot rule and rank cutoff from
 [ADR 0003](0003-concentric-scaling-and-rank.md). Internal DoF is the
 number of retained columns minus their rank. An isolated free body has
 zero internal freedom.
