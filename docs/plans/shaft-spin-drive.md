@@ -65,7 +65,7 @@ The following contract follows [ADR 0005](../adr/0005-shaft-spin-drive.md).
   dead-centre decision open. Reconcile the remaining steps and acceptance
   with the ADR. Review all worked examples against the charter and
   validate the ADR links as the focused check.
-- [ ] Step 2 **[3]** — Implement and test the angular kernel in `src/spin.rs`
+- [x] Step 2 **[3]** — Implement and test the angular kernel in `src/spin.rs`
   with the world-frame update. For the proposed angle, project both rotated
   radial directions into the plane normal to bore unit axis `n`. Use
   portable `libm::atan2` with the signed triple product and dot product.
@@ -76,6 +76,9 @@ The following contract follows [ADR 0005](../adr/0005-shaft-spin-drive.md).
   tangent columns, away from branch and projection boundaries. Use a
   rotated housing, off-solution shaft tilt and both length variants.
   Run `cargo test --locked -p assur --lib spin`.
+  The chart stores lifts as offsets from the accepted phase. The measured
+  phase is +π for exactly antiparallel projections with zero signed triple
+  product. The largest entry error in either length variant was `1.33e-11`.
 - [ ] Step 3 **[3]** — Expose the Rust session through `src/lib.rs` and
   reuse the trial loop and freedom calculation in `src/solve.rs`.
   Append the temporary angular row after the sorted hard-mate rows.

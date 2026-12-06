@@ -15,6 +15,8 @@ mod geometry;
 mod model;
 mod shoulder;
 mod solve;
+#[cfg(test)]
+mod spin;
 
 pub use model::{
     Assembly, AxisReference, Body, BodyId, ConcentricMate, Mate, MateId, MixedAssembly, Placements,
