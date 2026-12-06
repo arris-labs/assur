@@ -177,6 +177,73 @@ fn applies_each_mates_inclusive_tolerances() {
 }
 
 #[test]
+fn shoulder_tolerance_is_independent_of_the_solver_length_scale() {
+    let tolerance: f64 = 0.875;
+    let outside = f64::from_bits(tolerance.to_bits() + 1);
+    for (length, offset, satisfied) in [(25.0, tolerance, true), (3.0, outside, false)] {
+        for shared_body in [false, true] {
+            let (mut assembly, _) = shoulder_fixture();
+            assembly.tolerances.linear = tolerance;
+            assembly.bodies[1].pose = Pose::IDENTITY;
+            plane(&mut assembly).origin = [length, 0.0, 0.0];
+            let point = point(&mut assembly);
+            if shared_body {
+                point.body = 10;
+                point.point = [length, 0.0, offset];
+            } else {
+                point.point = [length, 0.0, 0.0];
+                assembly.bodies[1].pose.translation[2] = offset;
+            }
+            assembly
+                .references
+                .retain(|reference| !matches!(reference, Reference::Axis(_)));
+            assembly.mates.remove(0);
+
+            let report = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+            let checked = check_mixed(&assembly, &report.placements).unwrap();
+            assert_eq!(checked.mates[0].linear_deviation, offset);
+            assert_eq!(checked.is_satisfied(), satisfied);
+            assert_eq!(report.mates[0].linear_deviation, Some(offset));
+            assert_eq!(report.mates[0].satisfied, satisfied);
+            assert_eq!(
+                report.outcome,
+                if satisfied {
+                    SolveOutcome::Satisfied
+                } else {
+                    SolveOutcome::Inconclusive(InconclusiveReason::IterationLimit)
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn shoulder_measures_along_a_unit_world_normal() {
+    let (mut assembly, _) = shoulder_fixture();
+    assembly.mates.remove(0);
+    plane(&mut assembly).origin = [0.0; 3];
+    let half_angle_component = std::f64::consts::FRAC_1_SQRT_2;
+    assembly.bodies[0].pose.rotation = [half_angle_component, 0.0, half_angle_component, 0.0];
+    let tolerance: f64 = 0.875;
+    let outside = f64::from_bits(tolerance.to_bits() + 1);
+    assembly.tolerances.linear = tolerance;
+    assembly.bodies[1].pose = Pose {
+        translation: [outside, 0.0, 0.0],
+        ..Pose::IDENTITY
+    };
+
+    let report = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+    let checked = check_mixed(&assembly, &report.placements).unwrap();
+    assert_eq!(checked.mates[0].linear_deviation, outside);
+    assert!(!checked.is_satisfied());
+    assert_eq!(report.mates[0].linear_deviation, Some(outside));
+    assert_eq!(
+        report.outcome,
+        SolveOutcome::Inconclusive(InconclusiveReason::IterationLimit),
+    );
+}
+
+#[test]
 fn measures_the_authored_candidates_in_both_unit_systems() {
     for scale in [1.0, 1000.0] {
         let (mut assembly, candidates) = shoulder_fixture();
@@ -392,6 +459,8 @@ fn reports_out_of_range_signed_errors_by_mate_id() {
     target(&mut assembly).distance = f64::MAX;
     let report = check_mixed(&assembly, &placements).unwrap();
     assert_eq!(report.mates[0].linear_deviation, f64::MAX);
+    let solution = solve_mixed(&assembly, ZERO_BUDGET).unwrap();
+    assert_eq!(solution.mates[0].linear_deviation, Some(f64::MAX));
 }
 
 #[test]

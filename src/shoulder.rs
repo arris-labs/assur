@@ -18,13 +18,14 @@ pub(super) fn evaluate_local(
     distance: f64,
     length: f64,
 ) -> Evaluation {
-    let separation = scaled_difference(point, origin, length);
-    let residual = dot(unit(normal), separation) - distance / length;
+    let normal = unit(normal);
+    let residual_at_length =
+        |length| dot(normal, scaled_difference(point, origin, length)) - distance / length;
     Evaluation {
-        residual,
+        residual: residual_at_length(length),
         jacobian_a: [0.0; TANGENT_DIMENSION],
         jacobian_b: [0.0; TANGENT_DIMENSION],
-        linear_deviation: length * residual,
+        linear_deviation: linear_deviation(residual_at_length),
     }
 }
 
@@ -38,11 +39,17 @@ pub(super) fn evaluate(
     let (pose_a, origin, normal) = plane;
     let (pose_b, point) = point;
     let rotation_a = unit(pose_a.rotation);
-    let offset_a = rotate(rotation_a, origin.map(|value| value / length));
-    let offset_b = rotate(unit(pose_b.rotation), point.map(|value| value / length));
+    let rotation_b = unit(pose_b.rotation);
     let normal = rotate(rotation_a, unit(normal));
-    let translation_difference = scaled_difference(pose_b.translation, pose_a.translation, length);
-    let separation = add(translation_difference, subtract(offset_b, offset_a));
+    let geometry_at_length = |length| {
+        let offset_a = rotate(rotation_a, origin.map(|value| value / length));
+        let offset_b = rotate(rotation_b, point.map(|value| value / length));
+        let translation_difference =
+            scaled_difference(pose_b.translation, pose_a.translation, length);
+        let separation = add(translation_difference, subtract(offset_b, offset_a));
+        (separation, offset_a, offset_b)
+    };
+    let (separation, offset_a, offset_b) = geometry_at_length(length);
     let residual = dot(normal, separation) - distance / length;
 
     // The plane's rotation changes both its origin and the projection direction.
@@ -62,12 +69,28 @@ pub(super) fn evaluate(
     {
         return None;
     }
+    let report_normal = unit(normal);
     Some(Evaluation {
         residual,
         jacobian_a,
         jacobian_b,
-        linear_deviation: length * residual,
+        linear_deviation: linear_deviation(|length| {
+            dot(report_normal, geometry_at_length(length).0) - distance / length
+        }),
     })
+}
+
+fn linear_deviation(residual_at_length: impl Fn(f64) -> f64) -> f64 {
+    // Measure in caller units so the optimization scale cannot move a
+    // reported deviation across the inclusive tolerance.
+    let deviation = residual_at_length(1.0);
+    if deviation.is_finite() {
+        return deviation;
+    }
+
+    // Reduce intermediate magnitudes by a power of two if they overflow.
+    const RECOVERY_LENGTH: f64 = 16.0;
+    RECOVERY_LENGTH * residual_at_length(RECOVERY_LENGTH)
 }
 
 #[cfg(test)]

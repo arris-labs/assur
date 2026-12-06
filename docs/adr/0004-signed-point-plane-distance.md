@@ -49,18 +49,21 @@ omit grounded columns. Endpoints on the same body give a rigidly
 invariant distance. Evaluate that case in the common local frame and use
 an exact zero Jacobian row to prevent roundoff from adding rank.
 
-Report `L r` as the signed linear deviation in caller units, with the
-angular deviation absent. A shoulder satisfies the pose when the
-absolute linear deviation is at or below the linear tolerance. If the
-deviation is outside floating-point range, the solver can still use a
-finite scaled row and residual. It reports an absent deviation and
-retains the last accepted finite placements. The independent checker
-projects the relative rotated geometry onto the transformed plane
-normal in caller units and subtracts the target. Endpoints on one body are
-measured in their common local frame. If an intermediate calculation
-overflows, the checker retries with lengths scaled by a power of two and
-converts the signed error back to caller units. An out-of-range checker
-measurement returns an error naming the mate.
+Compute the signed linear deviation in caller units and leave the angular
+deviation absent. Normalize the transformed plane normal for this
+measurement to account for roundoff from rotation. A shoulder satisfies
+the pose when the absolute linear deviation is at or below the linear
+tolerance. Measuring in caller units keeps rounding from the optimization
+scale out of the tolerance comparison.
+The independent checker projects the relative rotated geometry onto the
+transformed plane normal in caller units and subtracts the target. Endpoints
+on one body are measured in their common local frame. If an intermediate
+calculation overflows, each implementation retries with lengths scaled by a
+power of two and converts the signed error back to caller units. For an
+out-of-range error, the solver reports an absent deviation and can still
+use a finite scaled row and residual. It retains the last accepted finite
+placements. An out-of-range checker measurement returns an error naming
+the mate.
 [Independent checker contract](0002-independent-checker.md)
 
 ## Worked fixture
