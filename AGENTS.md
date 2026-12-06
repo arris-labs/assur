@@ -28,5 +28,5 @@ batch solving for same-sense concentric and signed point-to-plane distance
 mates. `ShaftSpinSession` drives and releases a seated shaft. The
 `assur-check` crate independently measures candidate placements. Freedom
 reports distinguish common rigid motions from internal DoF for each
-floating component. The [roadmap](docs/ROADMAP.md) records the verified
-Cycle 1 acceptance and pending closure.
+floating component. Cycle 1 is closed. The [roadmap](docs/ROADMAP.md)
+records its acceptance evidence and the open Cycle 2 criteria.

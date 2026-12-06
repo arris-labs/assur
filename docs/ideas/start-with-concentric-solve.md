@@ -86,8 +86,10 @@ isolate a sign or frame error.
 
 *Later*
 
-- ⚠ OPEN: Conflict and redundancy policy. The maintainer can settle the
-  contract against the duplicate and conflicting shoulder mates.
+- [ADR 0006](../adr/0006-shoulder-mate-attribution.md) settles duplicate
+  and conflicting shoulder mate attribution.
+- ⚠ OPEN: General conflict and redundancy policy. The maintainer can
+  settle it with a fixture involving different mate measurements.
 - ⚠ OPEN: Drag and drive branch policy. The maintainer can settle the
   contract against the shaft angle wrap and slider-crank dead centre cases.
 

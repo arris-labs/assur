@@ -11,8 +11,8 @@ on CPython 3.10 and 3.13.
 
 ## Cycle 1 — seat and rotate a shaft
 
-Acceptance passed at `f72c2f8cdf815ae7d25f30a866c495976e87c69b`.
-Closure is pending.
+Closed. [Shared acceptance](../SEED.md#cycle-1--seat-and-rotate-a-shaft)
+passed at `f72c2f8cdf815ae7d25f30a866c495976e87c69b`.
 
 ### Concentric mate 100 verification
 
