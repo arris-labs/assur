@@ -23,9 +23,9 @@ pub use model::{
     SignedPointPlaneDistanceMate, Tolerances, ValidationError,
 };
 pub use solve::{
-    FreedomReport, InconclusiveReason, MateReport, ShaftSpinError, ShaftSpinRejection,
-    ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec, SolveOptions, SolveOutcome, SolveReport,
-    solve, solve_mixed,
+    FloatingComponentFreedom, FreedomReport, InconclusiveReason, MateReport, ShaftSpinError,
+    ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec, SolveOptions,
+    SolveOutcome, SolveReport, solve, solve_mixed,
 };
 
 #[cfg(feature = "python")]

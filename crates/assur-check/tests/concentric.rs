@@ -55,6 +55,7 @@ fn solves_the_displaced_shaft_in_both_unit_systems_regardless_of_record_order() 
                 rank: 4,
                 mechanism_dof: 2,
                 body_dof: [(10, 0), (20, 2)].into(),
+                floating_components: Default::default(),
             })
         );
 

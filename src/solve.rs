@@ -1,4 +1,4 @@
-use crate::concentric::{self, jacobian_scale, numerical_rank};
+use crate::concentric;
 use crate::geometry::{TANGENT_DIMENSION, Tangent, apply_increment, norm, subtract};
 use crate::{
     Assembly, AxisReference, Body, BodyId, Mate, MateId, MixedAssembly, Placements, PlaneReference,
@@ -7,7 +7,11 @@ use crate::{
 use crate::{shoulder, spin};
 use std::collections::BTreeMap;
 
+mod freedom;
 mod shaft_spin;
+
+use freedom::report_freedom;
+pub use freedom::{FloatingComponentFreedom, FreedomReport};
 
 pub use shaft_spin::{
     ShaftSpinError, ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec,
@@ -77,17 +81,6 @@ pub struct MateReport {
     /// Absent for point-to-plane mates or if evaluation failed.
     pub angular_deviation: Option<f64>,
     pub satisfied: bool,
-}
-
-#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FreedomReport {
-    /// Numerical rank of the scaled equality Jacobian.
-    pub rank: usize,
-    /// Instantaneous nullity of the scaled equality Jacobian.
-    pub mechanism_dof: usize,
-    /// Dimension of the projection of the mechanism nullspace onto each body.
-    pub body_dof: BTreeMap<BodyId, usize>,
 }
 
 /// Solve the assembly's same-sense concentric mates from its authored poses.
@@ -318,7 +311,12 @@ impl Solver {
     }
 
     fn freedom(&self, placements: &Placements, evaluations: &Evaluations) -> FreedomReport {
-        report_freedom(&self.jacobian(evaluations), placements, &self.free_bodies)
+        report_freedom(
+            &self.jacobian(evaluations),
+            placements,
+            &self.free_bodies,
+            &self.mates,
+        )
     }
 
     fn accepted_freedom(
@@ -760,28 +758,6 @@ fn trial_placements(
         }
     }
     Some(trial)
-}
-
-fn report_freedom(
-    jacobian: &[Vec<f64>],
-    placements: &Placements,
-    free_bodies: &[BodyId],
-) -> FreedomReport {
-    let scale = jacobian_scale(jacobian);
-    let rank = numerical_rank(jacobian, scale, None);
-    let mut body_dof: BTreeMap<_, _> = placements.keys().map(|&id| (id, 0)).collect();
-    for (index, &id) in free_bodies.iter().enumerate() {
-        // The rank lost when deleting this block counts the constraints on
-        // the body's motion that the other bodies cannot absorb.
-        let rank_without_body = numerical_rank(jacobian, scale, Some(index));
-        let constrained = rank.saturating_sub(rank_without_body);
-        body_dof.insert(id, TANGENT_DIMENSION.saturating_sub(constrained));
-    }
-    FreedomReport {
-        rank,
-        mechanism_dof: free_bodies.len() * TANGENT_DIMENSION - rank,
-        body_dof,
-    }
 }
 
 #[cfg(test)]
