@@ -145,9 +145,8 @@ has zero first-order change along the crank's allowed motion. Describe
   off-solution row probe and the fold guard from the two-sided replay.
   [Joint contract](../adr/0008-revolute-and-slider-joints.md) ·
   [Fold and interval rules](../adr/0009-slider-crank-drive.md#slider-interval-and-fold-band)
-- ⚠ OPEN: The maintainer can revisit general drag, travel limits and
-  branch hints when a [consumer trace](../ROADMAP.md#consumer-integration)
-  exercises those operations.
+- The ArriX replay supplies evidence for the open-chain drive and stop
+  decision below. [Consumer trace](../ROADMAP.md#arrix-arm-capture)
 
 ### Arm trace follow-up
 
@@ -168,7 +167,7 @@ release but drifts to `1.5987619175 rad` at the hinge and `0.4909434291 rad`
 at the horn. The recorded result preserves `π/2` and `π/6`. An Assur drive
 would need a way to express the retained coordinate when another joint
 moves or the resolved geometry changes.
-[Operation evidence](../ROADMAP.md#consumer-integration)
+[Assur replay evidence](../ROADMAP.md#assur-replay-and-open-chain-drive-gap)
 
 ⚠ OPEN: The Assur maintainer decides whether to add an open-chain
 revolute drive, how to express the unchanged horn coordinate, and

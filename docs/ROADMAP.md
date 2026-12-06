@@ -73,7 +73,7 @@ encodings and ordered diagnostics and component records.
 ## Cycle 2 — drive a closed mechanism
 
 The analytic mechanism acceptance passed at
-`b4d3439a717e4315408b74fe21117ffbee577902`. The real consumer trace remains
+`b4d3439a717e4315408b74fe21117ffbee577902`. Consumer integration remains
 open. [Shared acceptance](../SEED.md#cycle-2--drive-a-closed-mechanism)
 
 ### Slider-crank verification
@@ -130,7 +130,113 @@ cargo +1.85.0 test --locked --workspace --all-features
 
 ### Consumer integration
 
-Open. Replay a real multi-part drag, drive to a travel limit, release,
-reference edit and subsequent solve through a consumer-owned adapter.
-Record caller IDs, residuals, limits, branch continuity and solve cost.
+The ArriX arm trace establishes the hard-mate baseline. Cycle 2 still
+requires an Assur-backed drag and drive through the authored stop, inward
+continuation, release and a checked solve after the reference edit.
 [Charter](../SEED.md#cycle-2--drive-a-closed-mechanism)
+
+#### ArriX arm capture
+
+The development capture at ArriX
+`8b5b73876b773208427b58cf1b67f7233a5e84ef` is in
+`crates/arrix-app/tests/capture/arm_drag.rs` and uses assembly
+`6NDZZ2CNWB0X9` from `tests/docs/arm`. Its parent commit
+`72b6d4495e48f9fbb0e2962377d05734237c109d` has the same arm tree
+(`a9a54a35875349d98fe1700af3e08951ebefa6df`) and lockfile (Arris
+0.9.1). The capture supplies prescribed deltas at the viewport reader's
+output and uses ArriX's trial, clamp, preview and release paths. A local
+ArriX session evaluates the release and width edit. The capture converts
+resolved assembly-space anchors to body-local frames in metres and
+records angles in radians.
+
+Bodies 10, 20 and 30 are the grounded bracket, servo and horn. Bodies 40,
+50 and 60 are grounded vendor and screw components. Mate 200 is the hinge
+with references 2000 and 2001. Mate 201 is horn spin with references 2010
+and 2011. The frozen fixture retains the reverse map to ArriX component
+paths, joints and anchor endpoints. [Frozen fixture](../tests/fixtures/cycle-2-consumer-trace.json)
+
+ArriX held horn spin at π/6 and previewed hinge targets 0, π/4 and π/2.
+It clamped a request of 2π/3 to the authored upper stop π/2 and committed
+the last preview once, with identical rotation columns and translation
+changes below `4e-18 m`. An inward preview from release returned to π/4
+without committing. Editing bracket width `w` from 40 to 50 mm resolved
+the bore again under reference 2000. ArriX moved the bore, servo and horn
+along world +X by `0.010 m` within `1.1e-14 m`, retaining both angles
+and pose orientations.
+
+#### Assur replay and open-chain drive gap
+
+`check_mixed` independently accepted all eight captured poses and
+rejected hinge 200 alone after both moving bodies shifted by 0.1 mm
+perpendicular to the hinge. `solve_mixed` preserved all eight proposed
+placements exactly. Reports preserved the grounded placements, used
+proper rotations and returned mates in order `[200, 201]`, with rank
+10 across 12 free-body columns, mechanism DoF 2 and zero DoF for each
+grounded body. The largest checked joint gap was `1.64e-17 m` and
+measured axis deviations were zero. The replay uses inclusive tolerances
+of `1e-8 m` and `1e-8 rad` and measures joint twist separately.
+[Rust replay](../crates/assur-check/tests/consumer_trace.rs)
+
+The first missing operation is the drive from hinge 0 to π/4 with horn
+spin held at π/6. The reduced replay keeps bodies 10, 20 and 30 and both
+revolutes. `SliderCrankSession::new` returns
+`ExpectedSliderMate { mate: 201 }` and `ShaftSpinSession::new` returns
+`ExpectedConcentricMate { mate: 200 }`. The target-free batch solve
+from the previous preview holds the hinge at 0. The independent checker
+accepts the hard mates at the desired ArriX preview.
+[Interaction decision](ideas/slider-crank-drive.md#arm-trace-follow-up)
+
+The batch solve from the released placements after the reference edit
+returned `Satisfied`. The checker measured `1.40e-13 m` and
+`1.90e-12 rad` at hinge 200 and `7.32e-14 m` and `7.24e-13 rad` at
+spin 201. The resulting coordinates were `1.5987619175 rad` and
+`0.4909434291 rad` versus the captured π/2 and π/6. Body 20 differed from
+the reference pose by `0.00039548 m` and `0.02796559 rad`. Body 30
+differed by `0.00062514 m` and `0.00468976 rad`.
+
+#### Reproduction and verification
+
+At Assur `682b219144686e8d5c705f1c6bd4558847edeeb8`, both ArriX
+captures matched the fixture byte for byte with SHA-256
+`e4b27932dd668bbc56c82de66723e6233d7b8e355043dc036962433fa8e16342`.
+All five ArriX seam tests, all five Assur trace tests and the shared
+Assur gate passed. The gate exercised the existing native/Wasm replays
+and ran the README examples and 22 tests against a wheel installed on
+CPython 3.13.14.
+Run from the Assur repo root with the pinned ArriX checkout at `../arrix`.
+
+```sh
+set -e
+../arrix/scripts/heavy cargo test --locked --manifest-path ../arrix/Cargo.toml -j 6 -p arrix-app --lib a_trial_stays_inside_the_limits
+../arrix/scripts/heavy cargo test --locked --manifest-path ../arrix/Cargo.toml -j 6 -p arrix-cli --test c2_m1 the_servo_follows_its_joint_and_the_plates_width
+../arrix/scripts/heavy cargo test --locked --manifest-path ../arrix/Cargo.toml -j 6 -p arrix-cli --test c2_m2_fk
+run_dir=$(mktemp -d /tmp/assur-cycle-2-capture.XXXXXX)
+for run in a b; do
+  ARRIX_ARM_TRACE_DIR="$run_dir/$run" \
+    ../arrix/scripts/heavy cargo test --locked --manifest-path ../arrix/Cargo.toml \
+    -j 6 -p arrix-app --lib joint_drag_capture::capture_arm_drag -- --ignored --exact
+done
+fixture=tests/fixtures/cycle-2-consumer-trace.json
+cmp "$run_dir/a/trace.json" "$run_dir/b/trace.json"
+cmp "$run_dir/a/trace.json" "$fixture"
+sha256sum "$run_dir/a/trace.json" "$run_dir/b/trace.json" "$fixture"
+cargo test --locked -p assur-check --test consumer_trace -- --nocapture --test-threads=1
+cargo test --locked -p assur-check --test consumer_trace first_moving_preview_requires_an_open_chain_drive -- --exact --nocapture
+ASSUR_CHECK_PYTHON=3.13 tools/check.sh
+```
+
+In the retirement rerun on Ubuntu 24.04.5 (Linux 7.0.0-44-generic,
+x86-64, Ryzen 9 7950X) with Rust 1.99.0 (`b940084d7`), ArriX's
+optimized test profile measured 4.04–18.26 μs for preview forward
+kinematics. From submission to session completion, release took
+2.83–2.84 ms and the width edit 514–523 ms. These measurements are in
+the separate `timing.json`. ArriX forward kinematics has no iterative
+solve budget.
+
+In Assur's unoptimized test profile, the eight batch proposal calls took
+120–202 μs, the reduced arm batch call took 128 μs and the solve after
+the width edit took 365 μs. The slider-crank and shaft-spin setup errors
+took about 17 μs and 9 μs, respectively. These timings cover the entry
+point calls, excluding record extraction, application and the checker.
+Each batch call had a budget of 64 trials. The batch report does not
+expose a trial count.
