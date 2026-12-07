@@ -3,10 +3,12 @@ use std::fmt::Write as _;
 
 use assur::{
     Assembly, Body, ConcentricMate, FreedomReport, InconclusiveReason, Mate, MateId, MateReport,
-    MixedAssembly, Placements, Reference, ShaftSpinError, ShaftSpinRejection, ShaftSpinReport,
+    MixedAssembly, Placements, Reference, RevoluteChainBound, RevoluteChainError,
+    RevoluteChainLimits, RevoluteChainReport, RevoluteChainRequest, RevoluteChainSession,
+    RevoluteChainStop, RevoluteChainTravel, ShaftSpinError, ShaftSpinRejection, ShaftSpinReport,
     ShaftSpinSession, ShaftSpinSpec, SliderCrankCoordinate, SliderCrankError, SliderCrankRejection,
     SliderCrankReport, SliderCrankSession, SliderCrankSpec, SolveOptions, SolveOutcome,
-    SolveReport, solve, solve_mixed,
+    SolveReport, evaluate_revolute_chain, solve, solve_mixed,
 };
 use assur_check::{CheckReport, MixedCheckReport, check, check_mixed};
 
@@ -22,6 +24,10 @@ mod point_coincidence;
 
 #[path = "../../../tests/fixtures/slider_crank.rs"]
 mod slider_crank;
+
+#[allow(dead_code)]
+#[path = "../tests/support/arm_capture.rs"]
+mod arm_capture;
 
 use shoulder::concentric::{self, concentric_fixture, scale_assembly_lengths};
 use shoulder::{scale_mixed_assembly_lengths, scale_pose_lengths, shoulder_fixture};
@@ -43,6 +49,7 @@ fn main() {
     replay_shoulder(scale);
     replay_spin(scale);
     replay_slider_crank(scale);
+    replay_revolute_chain(scale);
     replay_attribution(scale);
     replay(
         "disconnected",
@@ -791,6 +798,343 @@ fn write_slider_crank_check(output: &mut String, checked: &MixedCheckReport) {
         )
         .unwrap();
     }
+}
+
+fn replay_revolute_chain(scale: f64) {
+    use arm_capture::{OperationKind, capture};
+
+    let capture = capture();
+    let edit = &capture.operations[6];
+    let OperationKind::EditWidthAndEvaluate { mates, .. } = &edit.kind else {
+        panic!("expected the captured width edit");
+    };
+    let mut assembly = capture.assembly(&capture.initial.mates);
+    let mut edited = capture.assembly(mates);
+    for assembly in [&mut assembly, &mut edited] {
+        scale_mixed_assembly_lengths(assembly, scale);
+    }
+
+    let canonical = revolute_chain_sequence(&capture, &assembly, &edited, scale);
+    for assembly in [&mut assembly, &mut edited] {
+        assembly.bodies.reverse();
+        assembly.references.reverse();
+        assembly.mates.reverse();
+    }
+    assert_eq!(
+        revolute_chain_sequence(&capture, &assembly, &edited, scale),
+        canonical,
+        "revolute chain with reversed records"
+    );
+    for assembly in [&mut assembly, &mut edited] {
+        use_equivalent_poses(&mut assembly.bodies);
+    }
+    assert_eq!(
+        revolute_chain_sequence(&capture, &assembly, &edited, scale),
+        canonical,
+        "revolute chain with reversed records, opposite quaternion signs and signed zeros"
+    );
+    print!("{canonical}");
+}
+
+fn revolute_chain_sequence(
+    capture: &arm_capture::Capture,
+    assembly: &MixedAssembly,
+    edited_assembly: &MixedAssembly,
+    scale: f64,
+) -> String {
+    use RevoluteChainBound::{Lower, Upper};
+    use RevoluteChainError::{
+        AmbiguousHalfTurn, InvalidTarget, TargetOutOfBounds, UnknownDriveMate,
+    };
+    use arm_capture::{OperationKind, chain_joints};
+
+    let [lower, upper] = capture.hinge_limits_rad;
+    let limits = Some(RevoluteChainLimits { lower, upper });
+    let mates = &capture.initial.mates;
+    let [hinge, horn] = capture.initial.sample.coordinates_rad;
+    let coordinates = [(200, hinge), (201, horn)].into();
+    let mut session =
+        RevoluteChainSession::new(assembly, &chain_joints(mates, limits), &coordinates).unwrap();
+    let mut output = String::from("revolute-chain-bounded\noutcome initialized\n");
+    let initial_freedom = session.accepted().freedom.clone();
+    write_chain_report(&mut output, assembly, limits, session.accepted());
+    assert_chain_capture_poses(session.accepted(), &capture.initial.sample, scale);
+
+    let [previews @ .., release, inward, edit] = &capture.operations;
+    // Compare the captured poses only after evaluating each authored request.
+    for preview in previews {
+        let OperationKind::Preview {
+            requested_hinge_rad,
+            ..
+        } = preview.kind
+        else {
+            panic!("expected a captured preview");
+        };
+        let applied = preview.sample.coordinates_rad[0];
+        if requested_hinge_rad > upper {
+            write_chain_trial(
+                &mut output,
+                &mut session,
+                200,
+                requested_hinge_rad,
+                Err(TargetOutOfBounds {
+                    mate: 200,
+                    bound: Upper,
+                }),
+            );
+            write_chain_report(&mut output, assembly, limits, session.accepted());
+        }
+        write_chain_trial(
+            &mut output,
+            &mut session,
+            200,
+            requested_hinge_rad,
+            Ok(applied),
+        );
+        write_chain_report(&mut output, assembly, limits, session.accepted());
+        assert_chain_capture_poses(session.accepted(), &preview.sample, scale);
+    }
+
+    writeln!(output, "outcome released").unwrap();
+    let mut expected = session.accepted().clone();
+    expected.active_drive = None;
+    expected.freedom = initial_freedom;
+    let committed = session.release().clone();
+    assert_eq!(committed, expected);
+    write_chain_report(&mut output, assembly, limits, &committed);
+    assert_chain_capture_poses(&committed, &release.sample, scale);
+
+    let OperationKind::InwardPreview {
+        requested_hinge_rad,
+        ..
+    } = inward.kind
+    else {
+        panic!("expected the captured inward preview");
+    };
+    write_chain_trial(
+        &mut output,
+        &mut session,
+        200,
+        requested_hinge_rad,
+        Ok(requested_hinge_rad),
+    );
+    write_chain_report(&mut output, assembly, limits, session.accepted());
+    assert_chain_capture_poses(session.accepted(), &inward.sample, scale);
+
+    let OperationKind::EditWidthAndEvaluate { mates, .. } = &edit.kind else {
+        panic!("expected the captured width edit");
+    };
+    let edited = evaluate_revolute_chain(
+        edited_assembly,
+        &chain_joints(mates, limits),
+        &committed.coordinates,
+    )
+    .unwrap();
+    assert_eq!(edited.coordinates, committed.coordinates);
+    assert_eq!(edited.stops, committed.stops);
+    assert_eq!(edited.active_drive, None);
+    writeln!(output, "outcome edited").unwrap();
+    write_chain_report(&mut output, edited_assembly, limits, &edited);
+    assert_chain_capture_poses(&edited, &edit.sample, scale);
+
+    let below = -2.0 * PI / 3.0;
+    for (target, outcome) in [
+        (lower, Ok(lower)),
+        (
+            below,
+            Err(TargetOutOfBounds {
+                mate: 200,
+                bound: Lower,
+            }),
+        ),
+        (below, Ok(lower)),
+        (-FRAC_PI_4, Ok(-FRAC_PI_4)),
+    ] {
+        write_chain_trial(&mut output, &mut session, 200, target, outcome);
+        write_chain_report(&mut output, assembly, limits, session.accepted());
+    }
+
+    let mut session = RevoluteChainSession::new(
+        assembly,
+        &chain_joints(&capture.initial.mates, None),
+        &coordinates,
+    )
+    .unwrap();
+    writeln!(output, "revolute-chain-unbounded\noutcome initialized").unwrap();
+    write_chain_report(&mut output, assembly, None, session.accepted());
+    let wrap = 7.0 * PI / 8.0;
+    for (mate, target, outcome) in [
+        (200, PI, Err(AmbiguousHalfTurn { mate: 200 })),
+        (200, wrap, Ok(wrap)),
+        (200, f64::INFINITY, Err(InvalidTarget { mate: 200 })),
+        (299, 0.0, Err(UnknownDriveMate { mate: 299 })),
+        (200, -wrap, Ok(-wrap)),
+        (200, wrap, Ok(wrap)),
+    ] {
+        let prior = session.accepted().coordinates[&200];
+        write_chain_trial(&mut output, &mut session, mate, target, outcome);
+        let accepted = session.accepted();
+        if outcome.is_ok() {
+            let delta = accepted.active_drive.unwrap().delta;
+            assert!((delta - phase_delta(prior, target)).abs() <= assembly.tolerances.angular);
+        }
+        write_chain_report(&mut output, assembly, None, accepted);
+    }
+    output
+}
+
+fn write_chain_trial(
+    output: &mut String,
+    session: &mut RevoluteChainSession,
+    mate: MateId,
+    target: f64,
+    expected: Result<f64, RevoluteChainError>,
+) {
+    let clamp = expected.is_ok_and(|applied| applied != target);
+    let previous = session.accepted().clone();
+    writeln!(
+        output,
+        "drive {mate} {} {clamp}",
+        canonical_float(Some(target))
+    )
+    .unwrap();
+    let result = session.drive(RevoluteChainRequest {
+        mate,
+        target,
+        clamp,
+    });
+    match expected {
+        Ok(applied) => {
+            let report = result.unwrap();
+            let drive = report.active_drive.unwrap();
+            assert_eq!(
+                (drive.mate, drive.requested, drive.applied, drive.clamped),
+                (mate, target, applied, clamp)
+            );
+            let mut coordinates = previous.coordinates;
+            coordinates.insert(mate, applied);
+            assert_eq!(report.coordinates, coordinates);
+            writeln!(output, "outcome accepted").unwrap();
+        }
+        Err(expected) => {
+            let error = result.unwrap_err();
+            assert_eq!(error, expected);
+            assert_eq!(session.accepted(), &previous);
+            writeln!(output, "outcome rejected {error:?}").unwrap();
+        }
+    }
+}
+
+fn assert_chain_capture_poses(
+    report: &RevoluteChainReport,
+    oracle: &arm_capture::Sample,
+    scale: f64,
+) {
+    for record in &oracle.poses {
+        arm_capture::assert_frame_change(
+            record.pose,
+            arm_capture::Frame::from_pose(scale_pose_lengths(
+                report.placements[&record.body_id],
+                1.0 / scale,
+            )),
+            [0.0; 3],
+        );
+    }
+}
+
+fn write_chain_report(
+    output: &mut String,
+    assembly: &MixedAssembly,
+    limits: Option<RevoluteChainLimits>,
+    report: &RevoluteChainReport,
+) {
+    let checked = check_mixed(assembly, &report.placements).unwrap();
+    arm_capture::assert_check_ids(&checked);
+    assert!(checked.is_satisfied(), "{checked:?}");
+    assert!(
+        report
+            .mates
+            .iter()
+            .map(|mate| (
+                mate.mate,
+                mate.reference_a,
+                mate.reference_b,
+                mate.body_a,
+                mate.body_b,
+            ))
+            .eq(arm_capture::ENDPOINTS)
+    );
+    for body in assembly.bodies.iter().filter(|body| body.grounded) {
+        assert_eq!(report.placements[&body.id], body.pose);
+    }
+    assert_eq!(
+        report.coordinates.keys().copied().collect::<Vec<_>>(),
+        [200, 201]
+    );
+    assert_eq!(
+        report.measured_twists.keys().copied().collect::<Vec<_>>(),
+        [200, 201]
+    );
+    for (mate, &angle) in &report.coordinates {
+        let twist = report.measured_twists[mate];
+        assert!(phase_delta(angle, twist).abs() <= assembly.tolerances.angular);
+        writeln!(
+            output,
+            "chain-coordinate {mate} {} {}",
+            canonical_float(Some(angle)),
+            canonical_float(Some(twist)),
+        )
+        .unwrap();
+    }
+    if let Some(drive) = report.active_drive {
+        assert_eq!((report.freedom.rank, report.freedom.mechanism_dof), (12, 0));
+        writeln!(
+            output,
+            "active-drive {} {} {} {} {}",
+            drive.mate,
+            canonical_float(Some(drive.requested)),
+            canonical_float(Some(drive.applied)),
+            drive.clamped,
+            canonical_float(Some(drive.delta)),
+        )
+        .unwrap();
+    } else {
+        assert_eq!((report.freedom.rank, report.freedom.mechanism_dof), (10, 2));
+        writeln!(output, "active-drive -").unwrap();
+    }
+
+    let hinge = report.coordinates[&200];
+    let expected_stop = limits.and_then(|limits| {
+        let (bound, inward) = if hinge == limits.lower {
+            (RevoluteChainBound::Lower, RevoluteChainTravel::Increasing)
+        } else if hinge == limits.upper {
+            (RevoluteChainBound::Upper, RevoluteChainTravel::Decreasing)
+        } else {
+            return None;
+        };
+        Some((200, RevoluteChainStop { bound, inward }))
+    });
+    assert!(
+        report
+            .stops
+            .iter()
+            .map(|(&id, &stop)| (id, stop))
+            .eq(expected_stop)
+    );
+    for (mate, stop) in &report.stops {
+        writeln!(
+            output,
+            "chain-stop {mate} {:?} {:?}",
+            stop.bound, stop.inward
+        )
+        .unwrap();
+    }
+    write_report_records(
+        output,
+        &report.placements,
+        &report.mates,
+        Some(&report.freedom),
+    );
 }
 
 fn use_equivalent_poses(bodies: &mut [Body]) {

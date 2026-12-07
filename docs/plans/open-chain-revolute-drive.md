@@ -105,13 +105,19 @@ Cycle closure is a separate review against the charter.
   coordinates, clamping, inward retry, release and the edited geometry.
   Document a runnable example in `README.md`. Check
   `ASSUR_CHECK_PYTHON=3.10 tools/check-python.sh -p test_revolute_chain.py`.
-- [ ] Step 6 **[2]** — Extend
+- [x] Step 6 **[2]** — Extend
   `crates/assur-check/examples/report-parity.rs` with a chain replay in
   metres and millimetres. Include sorted IDs, equivalent quaternion signs
   and signed zeros, reordered inputs, bound outcomes, rejected drives,
   release and edited evaluation in the canonical output. Use shared
   authored replay inputs without consumer geometry dependencies.
   Check `tools/check-report-parity.sh` and record both digests.
+  The replay shares inputs with the checker, uses the frozen placements
+  for comparison, and matches native and Wasm with Wasmtime 50.0.1.
+  SHA-256 in metres is
+  `5637a7393e7ba9a678342cdca655f89a2b543f5501bd9743a5c3b7986d4ffc9b`.
+  SHA-256 in millimetres is
+  `97f7692c8a4cc650ed8fb75acc1247fdf8501f1a4d12ce3d39972b485236e462`.
 - [ ] Step 7 **[3]** — Run the ArriX capture with an Assur-backed pose
   provider. Use a separate ArriX worktree at the pinned baseline, follow
   its project rules and keep the adapter and dependency test-only.
