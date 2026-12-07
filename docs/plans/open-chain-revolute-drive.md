@@ -118,7 +118,7 @@ Cycle closure is a separate review against the charter.
   `5637a7393e7ba9a678342cdca655f89a2b543f5501bd9743a5c3b7986d4ffc9b`.
   SHA-256 in millimetres is
   `97f7692c8a4cc650ed8fb75acc1247fdf8501f1a4d12ce3d39972b485236e462`.
-- [ ] Step 7 **[3]** — Run the ArriX capture with an Assur-backed pose
+- [x] Step 7 **[3]** — Run the ArriX capture with an Assur-backed pose
   provider. Use a separate ArriX worktree at the pinned baseline, follow
   its project rules and keep the adapter and dependency test-only.
   Send the raw drag-derived angle to Assur with resolved limits and
@@ -137,6 +137,7 @@ Cycle closure is a separate review against the charter.
   missing. Record pinned ArriX and Assur revisions, exact dependency
   resolution and commands, a checked trace and separate pose-provider
   and document evaluation times in Assur's roadmap.
+  [Capture verification](../ROADMAP.md#assur-backed-arrix-capture)
 - [ ] Step 8 **[2]** — Run the full acceptance commands and update the
   durable contract and evidence. Record remaining Cycle 2 acceptance
   questions for `/close-cycle`. The current Assur batch, shaft and

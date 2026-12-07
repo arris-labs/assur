@@ -29,7 +29,7 @@ pub(super) fn assert_sample(
     mates: &[CapturedMate; 2],
     sample: &Sample,
     hinge: f64,
-) {
+) -> MixedCheckReport {
     let placements = sample.placements();
     for body in &assembly.bodies {
         let candidate = placements[&body.id];
@@ -63,6 +63,7 @@ pub(super) fn assert_sample(
             .rotation_columns
     });
     assert_coordinate_values(measured, sample.coordinates_rad);
+    checked
 }
 
 pub(super) fn assert_coordinate_values(measured: [f64; 2], recorded: [f64; 2]) {
@@ -298,6 +299,9 @@ pub(super) fn capture() -> Capture {
 #[derive(Deserialize)]
 pub(super) struct Capture {
     pub(super) format_version: u32,
+    pub(super) pose_provider: Option<String>,
+    pub(super) source_document: String,
+    pub(super) assembly_id: String,
     pub(super) body_map: [Component; 6],
     pub(super) hinge_limits_rad: [f64; 2],
     pub(super) initial: Initial,
@@ -383,6 +387,7 @@ pub(super) enum OperationKind {
     },
     Release {
         command_count: usize,
+        command: serde_json::Value,
     },
     InwardPreview {
         active_bound_at_start: String,

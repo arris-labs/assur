@@ -16,7 +16,68 @@ use arm_capture::*;
 
 #[test]
 fn checks_every_pose_in_the_consumer_trace() {
-    let capture = capture();
+    assert_trace(&capture());
+}
+
+#[test]
+#[ignore = "development capture; set ASSUR_ARM_ADAPTER_TRACE to the ArriX trace.json"]
+fn checks_assur_backed_arm_capture() {
+    let path = std::env::var_os("ASSUR_ARM_ADAPTER_TRACE").expect("set ASSUR_ARM_ADAPTER_TRACE");
+    let path = std::path::Path::new(&path);
+    let trace = std::fs::read(path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+    let actual: Capture = serde_json::from_slice(&trace)
+        .unwrap_or_else(|error| panic!("invalid capture {}: {error}", path.display()));
+    assert_eq!(
+        actual.pose_provider.as_deref(),
+        Some("assur"),
+        "{} is not an Assur-backed ArriX capture",
+        path.display()
+    );
+    let [linear, angular] = assert_trace(&actual);
+
+    let oracle = capture();
+    assert_eq!(actual.source_document, oracle.source_document);
+    assert_eq!(actual.assembly_id, oracle.assembly_id);
+    let compare_samples = |actual: &Sample, oracle: &Sample| {
+        assert_coordinate_values(actual.coordinates_rad, oracle.coordinates_rad);
+        for (actual, oracle) in actual.poses.iter().zip(&oracle.poses) {
+            assert_eq!(actual.body_id, oracle.body_id);
+            assert_frame_change(oracle.pose, actual.pose, [0.0; 3]);
+        }
+    };
+    let compare_mates = |actual: &[CapturedMate; 2], oracle: &[CapturedMate; 2]| {
+        for (actual, oracle) in actual.iter().zip(oracle) {
+            for (actual, oracle) in actual.references.iter().zip(&oracle.references) {
+                assert_eq!(actual.anchor, oracle.anchor);
+                assert_frame_change(oracle.local_frame, actual.local_frame, [0.0; 3]);
+            }
+        }
+    };
+    compare_mates(&actual.initial.mates, &oracle.initial.mates);
+    compare_samples(&actual.initial.sample, &oracle.initial.sample);
+    for (actual, oracle) in actual.operations.iter().zip(&oracle.operations) {
+        compare_samples(&actual.sample, &oracle.sample);
+        match (&actual.kind, &oracle.kind) {
+            (
+                OperationKind::Release {
+                    command: actual, ..
+                },
+                OperationKind::Release {
+                    command: oracle, ..
+                },
+            ) => assert_eq!(actual, oracle),
+            (
+                OperationKind::EditWidthAndEvaluate { mates: actual, .. },
+                OperationKind::EditWidthAndEvaluate { mates: oracle, .. },
+            ) => compare_mates(actual, oracle),
+            _ => {}
+        }
+    }
+    println!("maximum checked revolute deviations: {linear:.3e} m, {angular:.3e} rad");
+}
+
+fn assert_trace(capture: &Capture) -> [f64; 2] {
     assert_eq!(capture.format_version, 1);
     assert_eq!(capture.hinge_limits_rad, [-FRAC_PI_2, FRAC_PI_2]);
     for (record, (id, path, grounded)) in capture.body_map.iter().zip(BODIES) {
@@ -25,9 +86,17 @@ fn checks_every_pose_in_the_consumer_trace() {
         assert_eq!(record.grounded, grounded);
     }
 
-    assert_mate_map(&capture.initial.mates, &capture);
+    let mut max_linear: f64 = 0.0;
+    let mut max_angular: f64 = 0.0;
+    let mut check_sample = |assembly: &MixedAssembly, mates: &[CapturedMate; 2], sample, hinge| {
+        for mate in assert_sample(assembly, mates, sample, hinge).mates {
+            max_linear = max_linear.max(mate.linear_deviation);
+            max_angular = max_angular.max(mate.angular_deviation.unwrap());
+        }
+    };
+    assert_mate_map(&capture.initial.mates, capture);
     let initial_assembly = capture.assembly(&capture.initial.mates);
-    assert_sample(
+    check_sample(
         &initial_assembly,
         &capture.initial.mates,
         &capture.initial.sample,
@@ -51,7 +120,7 @@ fn checks_every_pose_in_the_consumer_trace() {
         assert!((requested_hinge_rad - request).abs() <= TOLERANCES.angular);
         assert_eq!(active_bound.as_deref(), bound);
         assert_eq!(operation.outcome, expected_outcome);
-        assert_sample(
+        check_sample(
             &initial_assembly,
             &capture.initial.mates,
             &operation.sample,
@@ -60,13 +129,13 @@ fn checks_every_pose_in_the_consumer_trace() {
     }
 
     let last_preview = &previews[3].sample;
-    let OperationKind::Release { command_count } = &release.kind else {
+    let OperationKind::Release { command_count, .. } = &release.kind else {
         panic!("expected release after previews");
     };
     let released = &release.sample;
     assert_eq!(release.outcome, "committed");
     assert_eq!(*command_count, 1);
-    assert_sample(
+    check_sample(
         &initial_assembly,
         &capture.initial.mates,
         released,
@@ -90,7 +159,7 @@ fn checks_every_pose_in_the_consumer_trace() {
     assert_eq!(*starting_coordinates_rad, released.coordinates_rad);
     assert!((requested_hinge_rad - FRAC_PI_4).abs() <= TOLERANCES.angular);
     assert_eq!(inward.outcome, "accepted");
-    assert_sample(
+    check_sample(
         &initial_assembly,
         &capture.initial.mates,
         &inward.sample,
@@ -112,9 +181,9 @@ fn checks_every_pose_in_the_consumer_trace() {
     assert_eq!(*edited_reference_id, 2000);
     assert_eq!(parameter, "w");
     assert_eq!([*previous_metres, *requested_metres], [0.04, 0.05]);
-    assert_mate_map(mates, &capture);
+    assert_mate_map(mates, capture);
     let edit_assembly = capture.assembly(mates);
-    assert_sample(&edit_assembly, mates, sample, FRAC_PI_2);
+    check_sample(&edit_assembly, mates, sample, FRAC_PI_2);
     let width_displacement = [0.010, 0.0, 0.0];
     for (before, after) in released.poses.iter().zip(&sample.poses) {
         let expected = if matches!(after.body_id, 20 | 30) {
@@ -135,6 +204,7 @@ fn checks_every_pose_in_the_consumer_trace() {
             assert_frame_change(before.local_frame, after.local_frame, expected);
         }
     }
+    [max_linear, max_angular]
 }
 
 #[test]
@@ -221,7 +291,10 @@ fn replays_the_full_arm_with_the_revolute_chain_session() {
 
     assert!(matches!(
         release.kind,
-        OperationKind::Release { command_count: 1 }
+        OperationKind::Release {
+            command_count: 1,
+            ..
+        }
     ));
     let driven = session.accepted().clone();
     let committed = session.release().clone();

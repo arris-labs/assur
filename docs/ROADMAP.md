@@ -130,9 +130,10 @@ cargo +1.85.0 test --locked --workspace --all-features
 
 ### Consumer integration
 
-The ArriX arm trace establishes the hard-mate baseline. Cycle 2 still
-requires an Assur-backed drag and drive through the authored stop, inward
-continuation, release and a checked solve after the reference edit.
+The ArriX arm trace establishes the hard-mate baseline. The Assur-backed
+capture exercises the authored stop, inward continuation, release and a
+checked evaluation after the reference edit. Cycle closure remains open
+for review of the viewport replay against the charter.
 [Charter](../SEED.md#cycle-2--drive-a-closed-mechanism)
 
 #### ArriX arm capture
@@ -164,7 +165,7 @@ the bore again under reference 2000. ArriX moved the bore, servo and horn
 along world +X by `0.010 m` within `1.1e-14 m`, retaining both angles
 and pose orientations.
 
-#### Assur replay and open-chain drive gap
+#### Assur batch replay before the open-chain drive
 
 `check_mixed` independently accepted all eight captured poses and
 rejected hinge 200 alone after both moving bodies shifted by 0.1 mm
@@ -177,7 +178,7 @@ measured axis deviations were zero. The replay uses inclusive tolerances
 of `1e-8 m` and `1e-8 rad` and measures joint twist separately.
 [Rust replay](../crates/assur-check/tests/consumer_trace.rs)
 
-The first missing operation is the drive from hinge 0 to π/4 with horn
+The first missing operation was the drive from hinge 0 to π/4 with horn
 spin held at π/6. The reduced replay keeps bodies 10, 20 and 30 and both
 revolutes. `SliderCrankSession::new` returns
 `ExpectedSliderMate { mate: 201 }` and `ShaftSpinSession::new` returns
@@ -240,3 +241,93 @@ took about 17 μs and 9 μs, respectively. These timings cover the entry
 point calls, excluding record extraction, application and the checker.
 Each batch call had a budget of 64 trials. The batch report does not
 expose a trial count.
+
+#### Assur-backed ArriX capture
+
+The development adapter at ArriX
+`a5b18156a5b2938ea35c43771cfc0b28a2123fad` is based on
+`8b5b73876b773208427b58cf1b67f7233a5e84ef`. Its native test lock
+resolves `assur 0.1.0` from Git commit
+`1950c6345edaaefbdbfd0f6bdf4c1ce60795d7d6` with its default features
+and ArriX's locked `libm 0.2.16`. The capture takes authored grounded
+poses, refreshed local attachment frames and evaluated coordinates
+before ArriX calls forward kinematics. It uses identity input poses for
+the free bodies. Assur drives the raw angle from the viewport reader seam
+with the resolved hinge limits. The horn stays at its accepted angle in
+unbounded mode because its authored limits reach the principal seam.
+The accepted upper-stop angle π/2 round-trips exactly through ArriX's
+command formatting.
+ArriX commits it once. The inward preview leaves the document there.
+After the width edit Assur evaluates the refreshed local reference 2000
+at the committed coordinates.
+[Adapter seams](adr/0010-open-chain-revolute-drive.md#arrix-adapter-seams)
+
+The external checker accepted all eight samples at `1e-8 m` and
+`1e-8 rad`, including independent twist measurements. The maximum
+revolute origin gap was `1.70e-17 m` and both measured axis deviations
+were zero throughout. The checker matched the frozen poses, local
+attachments and release command. It failed as expected when explicitly
+run without `ASSUR_ARM_ADAPTER_TRACE` or with a missing file.
+[Checker](../crates/assur-check/tests/consumer_trace.rs)
+
+ArriX's `scripts/gate` passed 1,392 default and 1,426 all-features
+workspace tests, doctests, the wasm and web builds, the wasm determinism
+tests, both plugin workspaces and the gate self-tests. Its pre-commit
+formatting, Clippy and repository lints passed.
+
+The checked Assur-backed run wrote
+`/tmp/assur-arm-adapter.6Vq6wX/trace.json` with SHA-256
+`09bbb8ac40143d9b8e7c2f43aff6d9c23a33221e3be94f000035804c63c97685`.
+The run at the committed adapter revision reproduced those bytes.
+The pinned ArriX baseline again matched the frozen fixture byte for byte
+at `e4b27932dd668bbc56c82de66723e6233d7b8e355043dc036962433fa8e16342`.
+Both runs used ArriX's optimized test profile on Linux 7.0.0-44-generic,
+x86-64, Ryzen 9 7950X, with Rust 1.99.0 (`b940084d7`). The calls to
+each pose provider are timed directly. Document times span opening or
+submitting through receipt of `Finished`. Each capture writes these
+measurements to its own `timing.json`.
+
+| Phase | ArriX baseline | Assur-backed capture |
+| --- | ---: | ---: |
+| Document open | 440.34 ms | 446.92 ms |
+| Assur session initialization | — | 35.21 μs |
+| Pose provider, four previews | 2.43–12.17 μs | 6.59–10.02 μs |
+| Pose provider, release | — | 0.13 μs |
+| Document release evaluation | 1.99 ms | 2.15 ms |
+| Pose provider, inward preview | 5.98 μs | 11.90 μs |
+| Document width edit evaluation | 340.23 ms | 342.30 ms |
+| Assur evaluation at the edited width | — | 20.97 μs |
+
+Run from the Assur repository root with both ArriX revisions available
+locally. Cargo locks the exact Assur Git object. The command-local Git
+settings fetch that object from the Assur checkout and preserve the
+manifest and lockfile's canonical source URL.
+
+```sh
+set -e
+assur_repo=$(pwd -P)
+assur_revision=1950c6345edaaefbdbfd0f6bdf4c1ce60795d7d6
+arrix_base=8b5b73876b773208427b58cf1b67f7233a5e84ef
+arrix_adapter=a5b18156a5b2938ea35c43771cfc0b28a2123fad
+git cat-file -e "$assur_revision^{commit}"
+replay_dir=$(mktemp -d)
+git -C ../arrix worktree add --detach "$replay_dir/arrix-baseline" "$arrix_base"
+git -C ../arrix worktree add --detach "$replay_dir/arrix-adapter" "$arrix_adapter"
+(
+  cd "$replay_dir/arrix-baseline"
+  ARRIX_ARM_TRACE_DIR="$replay_dir/baseline" scripts/heavy cargo test --locked -j 6 \
+    -p arrix-app --lib joint_drag_capture::capture_arm_drag -- --ignored --exact
+)
+(
+  cd "$replay_dir/arrix-adapter"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$assur_repo.insteadOf" \
+    GIT_CONFIG_VALUE_0=https://github.com/arris-labs/assur.git CARGO_NET_GIT_FETCH_WITH_CLI=true \
+    ARRIX_ARM_TRACE_DIR="$replay_dir/adapter" scripts/heavy cargo test --locked -j 6 \
+    -p arrix-app --lib joint_drag_capture::capture_arm_drag_with_assur -- --ignored --exact
+)
+cmp "$replay_dir/baseline/trace.json" tests/fixtures/cycle-2-consumer-trace.json
+ASSUR_ARM_ADAPTER_TRACE="$replay_dir/adapter/trace.json" \
+  cargo test --locked -p assur-check --test consumer_trace \
+  checks_assur_backed_arm_capture -- --ignored --exact --nocapture
+sha256sum "$replay_dir/baseline/trace.json" "$replay_dir/adapter/trace.json"
+```
