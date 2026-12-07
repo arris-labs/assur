@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.0
+
+The fixed-orientation point coincidence helper from 0.1.0 retains its
+signature and behavior in Rust and Python. The Rust migration notes below
+apply to callers using development snapshots of the assembly API.
+
 - Added Rust assembly records for rigid poses, directed axis references and
   same-sense concentric mates, with typed input validation.
 - Added Rust batch solving for concentric mates with geometric measurements,
@@ -20,7 +26,6 @@
 - Added `ShaftSpinSession` in Rust and Python to drive a seated shaft to a
   signed angle and release it at the driven pose. Rejected steps report
   their reason and preserve the last accepted pose for retry.
-
 - Added duplicate shoulder attribution and proven shoulder conflict pairs
   to Rust and Python mixed solve reports. Update exhaustive Rust
   `SolveOutcome` matches for `Conflict` and provide `redundant_mates` in

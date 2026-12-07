@@ -3,10 +3,9 @@
 Assur is a Rust library with Python bindings for rigid-body assembly constraints.
 It is named after Leonid Assur, whose work on kinematic chains led to Assur groups.
 
-Version 0.1.0 implements point coincidence for one grounded body and one
-translating body with fixed orientation. It takes two points in a common
-coordinate system and returns the translation to apply to the moving body.
-Callers supply the points and apply the result to their own geometry.
+The point coincidence helper takes two points in a common coordinate
+system and returns the translation to apply to the moving body while
+holding its orientation fixed. Callers apply the result to their own geometry.
 
 ## Rust
 
@@ -31,7 +30,7 @@ from assur import coincident_point_translation
 assert coincident_point_translation((5, 0, 2), (1, 3, 2)) == (4, -3, 0)
 ```
 
-## Concentric batch solving (Unreleased)
+## Concentric batch solving
 
 Supply body-local directed axes and initial local-to-world poses using
 scalar-first quaternions `[w, x, y, z]`. These examples start shaft 20
@@ -104,7 +103,7 @@ assert report.freedom is not None
 assert report.freedom.body_dof[20] == 2
 ```
 
-## Seating a shaft against a shoulder (Unreleased)
+## Seating a shaft against a shoulder
 
 A mixed assembly adds the housing's body-local shoulder plane and the
 shaft's body-local seat point. Mate 101 targets zero signed distance
@@ -194,7 +193,7 @@ assert report.freedom.mechanism_dof == 1
 
 [Rust assembly records](src/model.rs) · [Rust solve reports](src/solve.rs)
 
-## Driving a seated shaft (Unreleased)
+## Driving a seated shaft
 
 Start a `ShaftSpinSession` with the seated placements from `solve_mixed`.
 The session takes one grounded bore body, one free shaft and the two hard
@@ -264,7 +263,7 @@ Python raises `ValidationError` for malformed assembly records and
 can raise `ShaftSpinRejected` with a typed `reason`. Read the accepted
 state with `session.report()`.
 
-## Driving a slider-crank (Unreleased)
+## Driving a slider-crank
 
 A grounded inline slider-crank connects the ground, crank, rod and
 slider with three revolute mates and one slider mate. A revolute mate
@@ -343,7 +342,7 @@ The session preserves its last accepted report on a rejection, so a
 crank target can select a branch before you retry a slider target in
 assembly length units. [Slider-crank drive contract](docs/adr/0009-slider-crank-drive.md)
 
-## Driving a grounded revolute chain (Unreleased)
+## Driving a grounded revolute chain
 
 A revolute chain starts at a grounded body and follows the mates from
 their first endpoints to their second endpoints. Supply body-local
