@@ -31,7 +31,7 @@ slider position, and `RevoluteChainSession` drives a grounded serial chain
 with optional travel limits. `evaluate_revolute_chain` evaluates resolved
 attachments at caller-supplied angles. The `assur-check` crate independently
 measures candidate placements. Freedom reports distinguish common rigid
-motions from internal DoF for each floating component. Cycle 1 is closed.
-Cycle 2 has passed its analytic replay and the Assur-backed ArriX replay.
-Cycle closure awaits review of the viewport replay against the charter.
+motions from internal DoF for each floating component. Cycles 1 and 2 are
+closed. Cycle 2 verified the analytic slider-crank and the Assur-backed
+ArriX arm replay at the viewport reader’s output.
 [Roadmap](docs/ROADMAP.md)

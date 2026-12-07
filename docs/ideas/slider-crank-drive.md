@@ -153,7 +153,7 @@ has zero first-order change along the crank's allowed motion. Describe
 - Status: Accepted (A) and implemented, including caller-selected clamping.
   See the [drive contract](../adr/0010-open-chain-revolute-drive.md),
   [verification](../ROADMAP.md#open-chain-revolute-drive-verification) and
-  [Cycle 2 closure question](../ROADMAP.md#cycle-2-closure-question).
+  [Cycle 2 drag acceptance](../ROADMAP.md#cycle-2-drag-acceptance).
 
 The [reduced arm replay](../../crates/assur-check/tests/consumer_trace.rs)
 retains the bracket, servo and horn with revolutes 200 and 201. From the

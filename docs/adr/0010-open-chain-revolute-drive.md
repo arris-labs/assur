@@ -282,6 +282,5 @@ relative-angle derivatives for two moving bodies. The rooted chain has
 a unique placement at specified coordinates and can evaluate it
 directly.
 
-- ⚠ OPEN: The Assur maintainer decides at `/close-cycle` whether replay
-  from the viewport reader's output satisfies the charter's drag
-  requirement. [Cycle 2 closure question](../ROADMAP.md#cycle-2-closure-question)
+The Assur maintainer accepted replay from the viewport reader's output
+for the charter's Cycle 2 drag requirement. [Cycle 2 drag acceptance](../ROADMAP.md#cycle-2-drag-acceptance)
