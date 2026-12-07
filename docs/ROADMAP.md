@@ -73,9 +73,10 @@ encodings and ordered diagnostics and component records.
 ## Cycle 2 — drive a closed mechanism
 
 The analytic mechanism acceptance passed at
-`b4d3439a717e4315408b74fe21117ffbee577902`. The open-chain drive and
-Assur-backed consumer capture passed verification. Cycle closure awaits
-the maintainer's review of the viewport replay.
+`b4d3439a717e4315408b74fe21117ffbee577902`. The open-chain drive plan is
+retired after verification of the drive and the Assur-backed ArriX
+capture. Cycle closure awaits the maintainer's review of the viewport
+replay.
 [Shared acceptance](../SEED.md#cycle-2--drive-a-closed-mechanism)
 
 ### Slider-crank verification
@@ -356,12 +357,14 @@ directions and retried after a guarded half turn preserved the accepted
 report. [Rust angle tests](../src/solve/revolute_chain.rs) ·
 [Installed Python replay](../tests/python/test_revolute_chain.py)
 
-At Assur `ebe36f4e43de146620830f985efc633aad5045b6`, the full plan
-acceptance passed, including the explicit checker against the committed
-ArriX adapter capture. The shared gate and Rust 1.85.0 all-features
-workspace suite passed the existing batch, shaft and slider-crank
-regressions alongside the new chain cases. The installed wheel ran the
-README examples and 27 tests each on CPython 3.13.14 and 3.10.18.
+The retirement review reran full acceptance at Assur
+`1d709c1fc17c613902232a6c79b9c18431cbfead`. Both pinned ArriX captures
+reproduced their recorded digests. The explicit checker accepted all
+eight adapter samples, with maximum deviations of `1.70e-17 m` and
+`0 rad`. The shared gate and Rust 1.85.0 all-features workspace suite
+passed the existing batch, shaft and slider-crank regressions alongside
+the new chain cases. The installed wheel ran the README examples and
+27 tests each on CPython 3.13.14 and 3.10.18.
 [Shared gate](../tools/check.sh) · [ArriX capture commands](#assur-backed-arrix-capture)
 
 ```sh

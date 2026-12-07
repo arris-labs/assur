@@ -12,6 +12,7 @@ fixture, chosen contract, alternatives and consequences.
 - [0007. Floating component freedom](0007-floating-component-freedom.md)
 - [0008. Revolute and slider joints](0008-revolute-and-slider-joints.md)
 - [0009. Slider-crank drive](0009-slider-crank-drive.md)
+- [0010. Open-chain revolute drive](0010-open-chain-revolute-drive.md)
 
 The [kickoff questions](../../SEED.md#9-decisions-at-kickoff) cover pose
 representation, scaling and rank, conflict attribution and branch policy.

@@ -28,9 +28,10 @@ batch solving for concentric, signed point-to-plane distance, revolute and
 slider mates. `ShaftSpinSession` drives a seated shaft,
 `SliderCrankSession` drives a grounded inline linkage by crank angle or
 slider position, and `RevoluteChainSession` drives a grounded serial chain
-with optional travel limits. The `assur-check` crate independently measures
-candidate placements. Freedom reports distinguish common rigid motions
-from internal DoF for each floating component. Cycle 1 is closed. Cycle 2
-has passed its analytic replay and the Assur-backed ArriX replay. Cycle
-closure awaits review of the viewport replay against the charter.
+with optional travel limits. `evaluate_revolute_chain` evaluates resolved
+attachments at caller-supplied angles. The `assur-check` crate independently
+measures candidate placements. Freedom reports distinguish common rigid
+motions from internal DoF for each floating component. Cycle 1 is closed.
+Cycle 2 has passed its analytic replay and the Assur-backed ArriX replay.
+Cycle closure awaits review of the viewport replay against the charter.
 [Roadmap](docs/ROADMAP.md)
