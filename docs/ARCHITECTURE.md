@@ -37,6 +37,16 @@ requests preserve the entire report. Release clears the drive and measures
 hard-joint freedom at the accepted placements. [Rust session](../src/solve/slider_crank.rs) ·
 [Continuation ADR](adr/0009-slider-crank-drive.md)
 
+`evaluate_revolute_chain` resolves a directed serial chain and composes
+child poses from the grounded root, body-local attachment frames and
+explicit joint coordinates. It shares hard-joint measurement and rank
+with the mixed solver. `RevoluteChainSession` retains the resolved chain
+and last accepted report. A drive replaces one coordinate, composes a
+candidate and accepts it after hard-joint fit and twist checks. Release
+restores the retained hard-mate freedom at the accepted pose.
+[Rust evaluator and session](../src/solve/revolute_chain.rs) ·
+[Revolute-chain ADR](adr/0010-open-chain-revolute-drive.md)
+
 The optional PyO3 module calls the same Rust entry points. Maturin builds
 the Python wheel with the type stub. Python sessions expose snapshots of
 the accepted Rust reports. The Rust core builds for
@@ -54,9 +64,13 @@ and measures spin independently from the transformed shaft marker.
 The slider-crank replay uses `check_mixed` for the hard joints and compares
 the driven poses and coordinates to an independently evaluated analytic
 linkage. The closed form is confined to the replay and tests.
+The revolute-chain replay compares the composed poses to the frozen ArriX
+capture and uses `check_mixed` and separate twist measurements to check
+the fit. The same authored replay cases participate in native/Wasm parity.
 [Checker ADR](adr/0002-independent-checker.md) ·
 [Shaft integration tests](../crates/assur-check/tests/spin.rs) ·
 [Slider-crank integration tests](../crates/assur-check/tests/slider_crank.rs) ·
+[Revolute-chain integration tests](../crates/assur-check/tests/consumer_trace.rs) ·
 [Replay source](../crates/assur-check/examples/report-parity.rs)
 
 ## Consumer boundary
@@ -71,7 +85,14 @@ directions and chooses intermediate targets when needed. The session
 holds the drive in memory and the caller retains ownership of authored
 assembly records and undo. [Charter boundary](../SEED.md#3-the-assembly-boundary)
 
+For the ArriX arm, a development adapter supplies resolved attachments
+and committed joint coordinates before pose evaluation. ArriX maps drag
+motion to a joint angle, resolves limit expressions, selects the clamp
+policy and formats the accepted angle for the document command. After
+the width edit ArriX supplies refreshed geometry at the committed angles.
+[ArriX adapter and replay](ROADMAP.md#assur-backed-arrix-capture)
+
 ## Planned interaction
 
-General drag, authored travel limits and caller branch hints remain open
-pending a real multi-part consumer trace. [Cycle 2 acceptance](ROADMAP.md#cycle-2--drive-a-closed-mechanism)
+General drag, travel limits for other joint types and general caller branch
+hints remain open. [Cycle 2 acceptance](ROADMAP.md#cycle-2--drive-a-closed-mechanism)

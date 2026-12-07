@@ -43,13 +43,15 @@
   Drive rejections expose a typed reason and preserve the accepted report.
 - Added `evaluate_revolute_chain` in Rust and Python to place a grounded
   serial chain from explicit joint angles and body-local registrations.
-  The report includes measured twists, hard-mate measurements and
-  equality freedom.
+  Reevaluate refreshed local attachments at the caller's committed angles
+  after a geometry edit. Reports include accepted coordinates, measured
+  twists, hard-mate measurements and equality freedom.
 - Added `RevoluteChainSession` in Rust and Python to drive one joint while
-  holding the others at their accepted angles. Reports include travel
-  stops and clamp outcomes. Release restores hard-mate freedom at the
-  accepted pose. A rejected drive preserves the report. Python chain
-  failures raise `RevoluteChainError` with the applicable caller IDs.
+  holding the others at their accepted angles. An optional clamp policy
+  applies numerical limits and reports the active bound and inward
+  direction. Release restores hard-mate freedom at the accepted pose and
+  retains its stop state. A rejected drive preserves the report. Python
+  chain failures raise `RevoluteChainError` with the applicable caller IDs.
 
 ## 0.1.0
 

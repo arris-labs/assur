@@ -1,9 +1,9 @@
 # 0010. Open-chain revolute drive
 
-Accepted for the initial open-chain interaction. The Assur maintainer
-confirmed the public records, coordinate exchange and Step 3 angle
-semantics before the Python binding.
-[Maintainer decision](../ideas/slider-crank-drive.md#arm-follow-up-decision)
+Implemented in Rust and Python. The Assur maintainer confirmed the
+public records, coordinate exchange and angle semantics before the Python
+binding. [Maintainer decision](../ideas/slider-crank-drive.md#arm-follow-up-decision) ·
+[Acceptance evidence](../ROADMAP.md#open-chain-revolute-drive-verification)
 
 ## Contract
 
@@ -58,7 +58,7 @@ both relative angles from the captured attachment bases.
 
 ## Attachment composition and API
 
-The [private probe](../../src/solve/revolute_chain.rs) uses +Z along
+The [evaluator](../../src/solve/revolute_chain.rs) uses +Z along
 each directed axis and +X along the projected registration. It normalizes
 the axis and registration, uses `Z × registration` for +Y and `Y × Z`
 for +X. It reuses the shaft registration's minimum projected length of
@@ -113,7 +113,7 @@ and return an undriven report. They use the supplied grounded placements
 and evaluate the free placements from the current attachments. The
 session retains the resolved chain and its last accepted report.
 
-The Step 3 records below carry the accepted coordinates used for
+The report records carry the accepted coordinates used for
 reevaluation after a geometry edit.
 
 A drive evaluates a candidate from the accepted coordinates with only
@@ -160,7 +160,7 @@ and two mechanism DoF throughout these samples, with one DoF on the servo
 and two on the horn.
 [Independent replay](../../crates/assur-check/tests/revolute_chain.rs)
 
-## Step 3 angle semantics and records
+## Angle semantics and records
 
 For a bounded joint, supply a finite interval with
 `−π < lower < upper < π`. Both endpoints are included. Direct evaluation
@@ -206,7 +206,7 @@ A larger error returns `UnsatisfiedTwist { mate }`.
 
 Direct evaluation returns hard-mate equality freedom and an empty
 `active_drive`. The stop map lists every occupied endpoint in mate ID
-order. Session drive and release use the same records in Step 4.
+order. Session drive and release use the same records.
 
 The offset two-pin fixture tests both endpoints at ±π/2 and their adjacent
 representable values. Each interior value stays free of a stop, and
@@ -235,43 +235,44 @@ holding the hinge at its limit.
 
 ## ArriX adapter seams
 
-At pinned ArriX revision `8b5b73876b773208427b58cf1b67f7233a5e84ef`,
+The ArriX adapter at `a5b18156a5b2938ea35c43771cfc0b28a2123fad` uses the
+following seams from baseline `8b5b73876b773208427b58cf1b67f7233a5e84ef`.
 `Evaluator::assembly` in `crates/arrix-doc/src/eval/assembly.rs`
 builds the authored grounded poses and resolves joints through
 `Evaluator::frames` before it calls `kinematics::solve`.
 `frames` turns each resolved anchor into the top component's local
 frame, applying the nested transform and any child flip, and records the
 result in `Solvable::{parent_local, child_local}` with the evaluated
-`value + offset`. A development adapter can take the two local origins,
+`value + offset`. The development adapter takes the two local origins,
 Z axes and X registrations there, along with the grounded poses and
-evaluated coordinates. Use the same seam after the width edit so the
-adapter receives the refreshed local reference 2000 before placement.
-The frozen capture recovered local frames from solved placements. Use
-those captured placements as comparison data for the Step 7 adapter.
+evaluated coordinates. The adapter receives refreshed local reference
+2000 at the same seam after the width edit. It supplies identity poses for
+free bodies and compares its output to the frozen captured placements.
 
 `OpenDocument::follow` in `crates/arrix-app/src/joint_drag_app.rs`
 reads the pointer delta before calling `Values::trial`. At that seam
 the raw coordinate is the drag's starting `Values::value + offset`
-plus the reader's delta. Pass that target and the limits resolved into
-the same coordinate space to Assur with clamping enabled for the
-capture. ArriX applies the offset to convert a value to a coordinate.
+plus the reader's delta. The capture injects prescribed deltas at the
+reader's output and passes those raw targets and the resolved hinge
+limits to Assur with clamping enabled for the stop previews. ArriX
+applies the offset to convert a value to a coordinate.
 The adapter therefore shifts value limits by that offset and subtracts
 it from the accepted coordinate for command formatting. The captured
 hinge and horn offsets are both zero. The hinge limits are
 `[-π/2, π/2]`. The authored horn limits are `[-π, π]`, which reach
-the seam of Step 3's interval contract. The capture can hold
+the seam of the bounded interval contract. The capture holds
 the horn at π/6 as unbounded while exercising hinge clamping.
 
-`Values::trial` currently clamps before rounding to the display
-increment and returns both text and its parsed SI value. Step 7 can use
-that formatting path with the accepted hinge value and verify that the
-upper stop round-trips exactly before passing the text and value to
+`Values::trial` clamps before rounding to the display increment and
+returns both text and its parsed SI value. The adapter uses that formatting
+path with the accepted hinge value and verifies that the upper stop
+round-trips exactly before passing the text and value to
 `joint_drag::release`. ArriX creates the existing `SetParam` or
 `EditJoint` command and submits it once. Assur release clears its
 temporary equalities at the accepted pose. The inward preview starts
 from the released session and leaves the document at the committed
 stop. The width edit then evaluates refreshed attachments at the
-document's committed angles.
+document's committed angles. [Pinned capture and checker](../ROADMAP.md#assur-backed-arrix-capture)
 
 ## Alternatives and follow-up
 
@@ -279,8 +280,8 @@ Temporary angle rows in the mixed solver would support a future fixture
 with coupled coordinates, at the cost of multi-row iteration and
 relative-angle derivatives for two moving bodies. The rooted chain has
 a unique placement at specified coordinates and can evaluate it
-directly. Keeping evaluation in ArriX leaves the Assur-backed interaction
-gate open.
+directly.
 
-- ⚠ OPEN: The Assur maintainer checks the Cycle 2 drag and drive acceptance
-  after an Assur-backed consumer capture.
+- ⚠ OPEN: The Assur maintainer decides at `/close-cycle` whether replay
+  from the viewport reader's output satisfies the charter's drag
+  requirement. [Cycle 2 closure question](../ROADMAP.md#cycle-2-closure-question)

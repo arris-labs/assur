@@ -138,11 +138,13 @@ Cycle closure is a separate review against the charter.
   resolution and commands, a checked trace and separate pose-provider
   and document evaluation times in Assur's roadmap.
   [Capture verification](../ROADMAP.md#assur-backed-arrix-capture)
-- [ ] Step 8 **[2]** — Run the full acceptance commands and update the
+- [x] Step 8 **[2]** — Run the full acceptance commands and update the
   durable contract and evidence. Record remaining Cycle 2 acceptance
   questions for `/close-cycle`. The current Assur batch, shaft and
   slider-crank tests and parity cases must still pass. The combined
   digests will include the new replay.
+  [Acceptance evidence](../ROADMAP.md#open-chain-revolute-drive-verification) ·
+  [Cycle closure question](../ROADMAP.md#cycle-2-closure-question)
 
 ## Acceptance
 

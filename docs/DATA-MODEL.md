@@ -173,3 +173,40 @@ caller IDs where applicable. A rejected request carries a
 `IterationLimit` or `Stalled`). Python exposes it on
 `SliderCrankRejected.reason`. Every rejection preserves the whole accepted
 report, including any active drive. [Python type stub](../assur.pyi)
+
+## Revolute-chain evaluation and session
+
+`evaluate_revolute_chain` and `RevoluteChainSession` take a `MixedAssembly`
+with one directed serial chain rooted at a grounded body. Each revolute's
+first endpoint is on its parent and its second endpoint is on its child.
+Additional grounded bodies may be isolated. Supply a `RevoluteChainJoint`
+and an angle in radians for every mate ID. The joint record supplies
+body-local registration directions and optional numeric limits. Each pin
+axis defines local +Z and the projected registration defines +X. The angle
+is right-handed about the parent pin axis. The evaluator composes each
+child from the grounded root, both local attachments and its angle.
+[Attachment composition and API](adr/0010-open-chain-revolute-drive.md#attachment-composition-and-api)
+
+Bounded angles use a closed interval with both endpoints strictly inside
+`(-π, π)`. The drive applies the nearest endpoint for a finite exterior
+target when the caller enables clamping. Exact accepted coordinates
+activate stops. The lower stop permits increasing angle and the upper
+permits decreasing angle. Unbounded drive targets use `[-π, π]` and the
+nearest arc from the accepted measured twist, with a typed rejection for
+half-turn ambiguity. [Angle and stop rules](adr/0010-open-chain-revolute-drive.md#angle-semantics-and-records)
+
+`RevoluteChainReport` contains placements and accepted coordinates,
+measured principal twists, sorted hard-mate measurements,
+equality freedom, the optional active drive and all applicable stops.
+The active drive reports the mate ID, requested and applied angles,
+clamping and signed travel. During a drive, held and driven coordinates
+are temporary equalities. Release clears the drive and restores hard-mate
+freedom at the accepted placements and coordinates with their stops.
+The caller can reevaluate refreshed local attachments at the committed
+coordinates after a geometry edit.
+
+A rejected drive preserves the complete accepted report. Rust returns
+`RevoluteChainError` with applicable caller IDs. Python raises
+`ValidationError` for invalid assembly records and `RevoluteChainError`
+for other chain failures. [Rust API](../src/solve/revolute_chain.rs) ·
+[Python type stub](../assur.pyi)

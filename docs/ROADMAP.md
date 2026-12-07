@@ -73,8 +73,10 @@ encodings and ordered diagnostics and component records.
 ## Cycle 2 — drive a closed mechanism
 
 The analytic mechanism acceptance passed at
-`b4d3439a717e4315408b74fe21117ffbee577902`. Consumer integration remains
-open. [Shared acceptance](../SEED.md#cycle-2--drive-a-closed-mechanism)
+`b4d3439a717e4315408b74fe21117ffbee577902`. The open-chain drive and
+Assur-backed consumer capture passed verification. Cycle closure awaits
+the maintainer's review of the viewport replay.
+[Shared acceptance](../SEED.md#cycle-2--drive-a-closed-mechanism)
 
 ### Slider-crank verification
 
@@ -132,9 +134,7 @@ cargo +1.85.0 test --locked --workspace --all-features
 
 The ArriX arm trace establishes the hard-mate baseline. The Assur-backed
 capture exercises the authored stop, inward continuation, release and a
-checked evaluation after the reference edit. Cycle closure remains open
-for review of the viewport replay against the charter.
-[Charter](../SEED.md#cycle-2--drive-a-closed-mechanism)
+checked evaluation after the reference edit.
 
 #### ArriX arm capture
 
@@ -331,3 +331,66 @@ ASSUR_ARM_ADAPTER_TRACE="$replay_dir/adapter/trace.json" \
   checks_assur_backed_arm_capture -- --ignored --exact --nocapture
 sha256sum "$replay_dir/baseline/trace.json" "$replay_dir/adapter/trace.json"
 ```
+
+#### Open-chain revolute drive verification
+
+The reduced and full arm replays matched the recorded poses within the
+inclusive `1e-8 m` and `1e-8 rad` tolerances. The `π/4` hinge preview
+held horn spin at `π/6` and had rank 12 on 12 free-body columns. An exact
+`π/2` request reached the upper stop without clamping, and a `2π/3`
+request clamped to the same angle. The lower-stop mirror and adjacent
+representable targets verified exact stop classification, no-clamp
+rejection and inward continuation. Release kept the pose, angles and
+upper stop while restoring hard rank 10 and two mechanism DoF. The servo
+had one DoF, the horn two and grounded bodies zero.
+[Angle rules](adr/0010-open-chain-revolute-drive.md#angle-semantics-and-records) ·
+[Arm replay](../crates/assur-check/tests/consumer_trace.rs) ·
+[Lower-stop fixture](../crates/assur-check/tests/revolute_chain.rs)
+
+The independent checker accepted both joints after the 40 to 50 mm width
+edit at the committed coordinates. Both moving bodies translated `0.010 m`
+along world +X and kept their orientations. Shifting both by 0.1 mm
+perpendicular to the hinge caused the checker to reject mate 200 alone.
+Unbounded drive tests followed the nearest arc across the seam in both
+directions and retried after a guarded half turn preserved the accepted
+report. [Rust angle tests](../src/solve/revolute_chain.rs) ·
+[Installed Python replay](../tests/python/test_revolute_chain.py)
+
+At Assur `ebe36f4e43de146620830f985efc633aad5045b6`, the full plan
+acceptance passed, including the explicit checker against the committed
+ArriX adapter capture. The shared gate and Rust 1.85.0 all-features
+workspace suite passed the existing batch, shaft and slider-crank
+regressions alongside the new chain cases. The installed wheel ran the
+README examples and 27 tests each on CPython 3.13.14 and 3.10.18.
+[Shared gate](../tools/check.sh) · [ArriX capture commands](#assur-backed-arrix-capture)
+
+```sh
+cargo test --locked -p assur --lib revolute_chain
+cargo test --locked -p assur-check --test revolute_chain --test consumer_trace
+ASSUR_CHECK_PYTHON=3.13 tools/check.sh
+ASSUR_CHECK_PYTHON=3.10 tools/check-python.sh
+cargo +1.85.0 test --locked --workspace --all-features
+```
+
+The combined replay matched native and WASI canonical reports with
+Wasmtime 50.0.1. It retains the earlier cases and includes reordered
+records, equivalent quaternion signs and signed zeros, bound outcomes,
+drive rejection, release and edited evaluation for the chain. The linear
+tolerance in millimetres is `1e-5 mm`, with the same angular tolerance.
+[Parity gate](../tools/check-report-parity.sh) ·
+[Replay source](../crates/assur-check/examples/report-parity.rs)
+
+| Units | Native and Wasm SHA-256 |
+| --- | --- |
+| Metres | `5637a7393e7ba9a678342cdca655f89a2b543f5501bd9743a5c3b7986d4ffc9b` |
+| Millimetres | `97f7692c8a4cc650ed8fb75acc1247fdf8501f1a4d12ce3d39972b485236e462` |
+
+#### Cycle 2 closure question
+
+- ⚠ OPEN: At `/close-cycle`, the Assur maintainer decides whether a replay
+  that injects prescribed joint-angle deltas at the viewport reader's
+  output satisfies the charter's drag requirement. If pointer-to-angle
+  or general Cartesian target evidence is required, record the missing
+  capture before closing the cycle.
+  [Charter](../SEED.md#cycle-2--drive-a-closed-mechanism) ·
+  [Arm follow-up decision](ideas/slider-crank-drive.md#arm-follow-up-decision)

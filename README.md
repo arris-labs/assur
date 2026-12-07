@@ -348,7 +348,9 @@ assembly length units. [Slider-crank drive contract](docs/adr/0009-slider-crank-
 A revolute chain starts at a grounded body and follows the mates from
 their first endpoints to their second endpoints. Supply body-local
 directions that define zero twist and an angle in radians for every
-mate. A drive holds all other angles at their accepted values.
+mate. Use `evaluate_revolute_chain` for direct placement or
+`RevoluteChainSession` to drive one joint while holding the others at
+their accepted values. Both entry points are available in Rust and Python.
 
 ```python
 from math import pi
@@ -399,7 +401,10 @@ assert edited.placements[20].rotation == released.placements[20].rotation
 `session.accepted` provides the latest accepted report. A rejected drive
 raises `RevoluteChainError` with its failure kind and applicable IDs and
 preserves that report for retry. Set `clamp=True` to apply the nearest
-endpoint when a bounded target is outside its interval.
+endpoint when a bounded target is outside its interval. Release preserves
+the accepted pose, coordinates and stops and restores hard-mate equality
+freedom. After resolving a reference edit, pass the refreshed assembly and
+committed coordinates to the evaluator.
 [Revolute chain contract](docs/adr/0010-open-chain-revolute-drive.md)
 
 ## License
