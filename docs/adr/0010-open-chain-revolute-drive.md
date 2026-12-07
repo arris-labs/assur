@@ -1,8 +1,8 @@
 # 0010. Open-chain revolute drive
 
-Accepted for the initial open-chain interaction. The Step 3 records and
-angle semantics below have fixture evidence and await maintainer confirmation
-before binding.
+Accepted for the initial open-chain interaction. The Assur maintainer
+confirmed the public records, coordinate exchange and Step 3 angle
+semantics before the Python binding.
 [Maintainer decision](../ideas/slider-crank-drive.md#arm-follow-up-decision)
 
 ## Contract
@@ -56,7 +56,7 @@ both relative angles from the captured attachment bases.
 [Consumer trace](../ROADMAP.md#arrix-arm-capture) ·
 [Fixture](../../tests/fixtures/cycle-2-consumer-trace.json)
 
-## Attachment composition and proposal
+## Attachment composition and API
 
 The [private probe](../../src/solve/revolute_chain.rs) uses +Z along
 each directed axis and +X along the projected registration. It normalizes
@@ -79,7 +79,7 @@ has world pin directions −X and +Y under a root translated by
 Both joints have nonzero local origin offsets and the first registration
 has a component along its axis.
 
-The proposal uses these Rust entry points.
+The Rust API exposes these entry points.
 
 ```rust
 pub fn evaluate_revolute_chain(
@@ -126,16 +126,19 @@ reevaluating the placements, coordinates or stops. A subsequent
 geometry edit uses direct evaluation or initializes a new session with
 the refreshed attachments and the caller's committed coordinates.
 
-The matching Python proposal is
+The matching Python API is
 `evaluate_revolute_chain(assembly, joints, coordinates)` and
 `RevoluteChainSession(assembly, joints, coordinates)`, with an
 `accepted` report property and `drive(request)` and `release()`
-methods. The joint and coordinate maps use integer mate IDs. A typed
-exception carries the failure kind and applicable IDs.
+methods. The joint and coordinate dictionaries use integer mate IDs.
+The returned reports are snapshots. `RevoluteChainRequest` defaults to
+`clamp=False`. `RevoluteChainError` carries a failure kind and the
+applicable caller IDs, bound or pose error. Invalid mixed assembly records
+raise the existing `ValidationError`.
 
 ## Direct evaluation evidence
 
-The Rust evaluator uses the proposed signature. Its records carry both
+The Rust evaluator uses the signature above. Its records carry both
 registration directions for each joint and return placements, the supplied
 coordinates, measured principal twists, sorted hard-mate measurements and
 equality freedom.
@@ -256,7 +259,7 @@ The adapter therefore shifts value limits by that offset and subtracts
 it from the accepted coordinate for command formatting. The captured
 hinge and horn offsets are both zero. The hinge limits are
 `[-π/2, π/2]`. The authored horn limits are `[-π, π]`, which reach
-the seam of Step 3's proposed interval contract. The capture can hold
+the seam of Step 3's interval contract. The capture can hold
 the horn at π/6 as unbounded while exercising hinge clamping.
 
 `Values::trial` currently clamps before rounding to the display
@@ -279,11 +282,5 @@ a unique placement at specified coordinates and can evaluate it
 directly. Keeping evaluation in ArriX leaves the Assur-backed interaction
 gate open.
 
-- ⚠ OPEN: Before Step 5, the Assur maintainer confirms the Rust and Python
-  records and coordinate exchange against the preview and edited-reference
-  replay and the Step 3 record fixtures.
-- ⚠ OPEN: Before Step 5, the Assur maintainer confirms bound tolerance,
-  seam handling and out-of-range behavior against the Step 3 upper,
-  lower and near-bound cases.
 - ⚠ OPEN: The Assur maintainer checks the Cycle 2 drag and drive acceptance
   after an Assur-backed consumer capture.

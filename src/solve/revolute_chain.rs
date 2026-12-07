@@ -15,6 +15,7 @@ use std::{error::Error, fmt};
 ///
 /// The directions are projected onto their respective joint axis planes.
 /// After normalization, each direction must project to a length of at least 0.5.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RevoluteChainJoint {
     /// Registration on the body of the mate's first endpoint.
@@ -26,6 +27,7 @@ pub struct RevoluteChainJoint {
 }
 
 /// Inclusive travel limits in radians, with -π < lower < upper < π.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RevoluteChainLimits {
     pub lower: f64,
@@ -33,6 +35,7 @@ pub struct RevoluteChainLimits {
 }
 
 /// One endpoint of a joint's travel interval.
+#[cfg_attr(feature = "python", pyo3::pyclass(eq, frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevoluteChainBound {
     Lower,
@@ -40,6 +43,7 @@ pub enum RevoluteChainBound {
 }
 
 /// Direction of allowed travel from an active stop.
+#[cfg_attr(feature = "python", pyo3::pyclass(eq, frozen, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevoluteChainTravel {
     Increasing,
@@ -47,6 +51,7 @@ pub enum RevoluteChainTravel {
 }
 
 /// An exact endpoint occupied by the accepted coordinate.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RevoluteChainStop {
     pub bound: RevoluteChainBound,
@@ -54,6 +59,7 @@ pub struct RevoluteChainStop {
 }
 
 /// A temporary target for one joint in a revolute chain.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RevoluteChainRequest {
     pub mate: MateId,
@@ -64,6 +70,7 @@ pub struct RevoluteChainRequest {
 }
 
 /// The request and applied motion for the active drive.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RevoluteChainDrive {
     pub mate: MateId,
@@ -76,6 +83,7 @@ pub struct RevoluteChainDrive {
 }
 
 /// Evaluated placements, equality freedom and travel stops of a grounded revolute chain.
+#[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, module = "assur"))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RevoluteChainReport {
     /// Local-to-world placements, with grounded poses copied exactly.

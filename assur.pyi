@@ -403,6 +403,130 @@ class SliderCrankRejection:
 class SliderCrankRejected(RuntimeError):
     reason: SliderCrankRejection
 
+class RevoluteChainLimits:
+    """Inclusive travel limits in radians strictly inside (-pi, pi)."""
+
+    def __init__(self, lower: float, upper: float) -> None: ...
+    @property
+    def lower(self) -> float: ...
+    @property
+    def upper(self) -> float: ...
+
+class RevoluteChainJoint:
+    """Body-local directions defining zero twist at the parent and child endpoints."""
+
+    def __init__(
+        self,
+        parent_direction: Sequence[float],
+        child_direction: Sequence[float],
+        limits: RevoluteChainLimits | None = None,
+    ) -> None: ...
+    @property
+    def parent_direction(self) -> tuple[float, float, float]: ...
+    @property
+    def child_direction(self) -> tuple[float, float, float]: ...
+    @property
+    def limits(self) -> RevoluteChainLimits | None: ...
+
+class RevoluteChainBound:
+    Lower: ClassVar[RevoluteChainBound]
+    Upper: ClassVar[RevoluteChainBound]
+
+class RevoluteChainTravel:
+    Increasing: ClassVar[RevoluteChainTravel]
+    Decreasing: ClassVar[RevoluteChainTravel]
+
+class RevoluteChainStop:
+    @property
+    def bound(self) -> RevoluteChainBound: ...
+    @property
+    def inward(self) -> RevoluteChainTravel: ...
+
+class RevoluteChainRequest:
+    """A target in radians for one joint, with optional clamping."""
+
+    def __init__(self, mate: int, target: float, clamp: bool = False) -> None: ...
+    @property
+    def mate(self) -> int: ...
+    @property
+    def target(self) -> float: ...
+    @property
+    def clamp(self) -> bool: ...
+
+class RevoluteChainDrive:
+    @property
+    def mate(self) -> int: ...
+    @property
+    def requested(self) -> float: ...
+    @property
+    def applied(self) -> float: ...
+    @property
+    def clamped(self) -> bool: ...
+    @property
+    def delta(self) -> float: ...
+
+class RevoluteChainReport:
+    """Evaluated placements, twists in radians, equality freedom and travel stops."""
+
+    @property
+    def placements(self) -> dict[int, Pose]: ...
+    @property
+    def coordinates(self) -> dict[int, float]: ...
+    @property
+    def measured_twists(self) -> dict[int, float]: ...
+    @property
+    def mates(self) -> list[MateReport]: ...
+    @property
+    def freedom(self) -> FreedomReport: ...
+    @property
+    def active_drive(self) -> RevoluteChainDrive | None: ...
+    @property
+    def stops(self) -> dict[int, RevoluteChainStop]: ...
+
+class RevoluteChainSession:
+    """Drive one joint at a time in a grounded serial revolute chain."""
+
+    def __init__(
+        self,
+        assembly: MixedAssembly,
+        joints: dict[int, RevoluteChainJoint],
+        coordinates: dict[int, float],
+    ) -> None: ...
+    @property
+    def accepted(self) -> RevoluteChainReport: ...
+    def drive(self, request: RevoluteChainRequest) -> RevoluteChainReport: ...
+    def release(self) -> RevoluteChainReport: ...
+
+class RevoluteChainError(ValueError):
+    kind: Literal[
+        "empty_chain",
+        "expected_revolute_mate",
+        "invalid_mate_topology",
+        "disconnected_free_body",
+        "missing_joint",
+        "extra_joint",
+        "missing_coordinate",
+        "extra_coordinate",
+        "nonfinite_coordinate",
+        "invalid_limits",
+        "coordinate_out_of_bounds",
+        "unknown_drive_mate",
+        "invalid_target",
+        "target_out_of_bounds",
+        "ambiguous_half_turn",
+        "invalid_registration",
+        "invalid_placement",
+        "unsatisfied_mate",
+        "unsatisfied_twist",
+    ]
+    mate: int | None
+    body: int | None
+    reference: int | None
+    parent: int | None
+    child: int | None
+    bound: RevoluteChainBound | None
+    pose_error: PoseError | None
+
 class PoseError:
     NonFiniteTranslation: ClassVar[PoseError]
     NonFiniteRotation: ClassVar[PoseError]
@@ -439,3 +563,8 @@ def solve(assembly: Assembly, *, max_iterations: int | None = None) -> SolveRepo
 def solve_mixed(
     assembly: MixedAssembly, *, max_iterations: int | None = None
 ) -> SolveReport: ...
+def evaluate_revolute_chain(
+    assembly: MixedAssembly,
+    joints: dict[int, RevoluteChainJoint],
+    coordinates: dict[int, float],
+) -> RevoluteChainReport: ...

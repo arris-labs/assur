@@ -45,8 +45,9 @@ Cycle closure is a separate review against the charter.
   only after a successful evaluation.
 - Add the interaction API without changing existing entry points,
   serialized assembly records, solver outcomes or the existing shaft
-  and slider-crank contracts. Settle the precise new Rust and Python
-  records in Steps 1–3 before binding them in Step 5.
+  and slider-crank contracts. The Assur maintainer approved the public
+  records, coordinate exchange and Step 3 bound and seam semantics
+  documented in ADR 0010 for the Python binding.
 - Keep anchor resolution, limit expressions, viewport target mapping,
   document commands and undo in the consumer. The core accepts numeric
   limits and applies them when requested. Production Assur, its checker
@@ -98,7 +99,7 @@ Cycle closure is a separate review against the charter.
   successful retry. Extend the independent Rust replay to the full arm
   sequence. Check `cargo test --locked -p assur-check --test revolute_chain`
   and `cargo test --locked -p assur-check --test consumer_trace`.
-- [ ] Step 5 **[2]** — Expose matching records, calls and typed failures
+- [x] Step 5 **[2]** — Expose matching records, calls and typed failures
   in `src/python.rs` and `assur.pyi`. Add
   `tests/python/test_revolute_chain.py` for direct evaluation, held
   coordinates, clamping, inward retry, release and the edited geometry.
@@ -205,11 +206,6 @@ ASSUR_ARM_ADAPTER_TRACE=/absolute/path/to/trace.json \
 
 ## Open questions
 
-- ⚠ OPEN: The Assur maintainer settles the public records and data flow
-  from the Step 1 probe and confirms them against Step 2 validation and
-  Step 3 request/report cases.
-- ⚠ OPEN: The Assur maintainer settles the numeric bound, seam and
-  no-clamp outcomes from the Step 3 replay before Python binding.
 - ⚠ OPEN: After Step 7, the Assur maintainer checks whether the
   joint-coordinate viewport replay satisfies the Cycle 2 drag requirement
   in [SEED §6](../../SEED.md#cycle-2--drive-a-closed-mechanism). The

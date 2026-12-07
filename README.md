@@ -343,6 +343,65 @@ The session preserves its last accepted report on a rejection, so a
 crank target can select a branch before you retry a slider target in
 assembly length units. [Slider-crank drive contract](docs/adr/0009-slider-crank-drive.md)
 
+## Driving a grounded revolute chain (Unreleased)
+
+A revolute chain starts at a grounded body and follows the mates from
+their first endpoints to their second endpoints. Supply body-local
+directions that define zero twist and an angle in radians for every
+mate. A drive holds all other angles at their accepted values.
+
+```python
+from math import pi
+
+from assur import (
+    AxisReference, Body, MixedAssembly, Pose, RevoluteMate,
+    RevoluteChainBound, RevoluteChainJoint, RevoluteChainLimits,
+    RevoluteChainRequest, RevoluteChainSession, Tolerances, evaluate_revolute_chain,
+)
+
+origin = (0, 0, 0)
+identity = (1, 0, 0, 0)
+x_axis = (1, 0, 0)
+z_axis = (0, 0, 1)
+bodies = [
+    Body(10, Pose(origin, identity), grounded=True),
+    Body(20, Pose(origin, identity), grounded=False),
+]
+
+
+def arm(pivot):
+    return MixedAssembly(
+        bodies=bodies,
+        references=[
+            AxisReference(2000, 10, pivot, z_axis),
+            AxisReference(2001, 20, origin, z_axis),
+        ],
+        mates=[RevoluteMate(200, 2000, 2001)],
+        tolerances=Tolerances(linear=1e-8, angular=1e-8),
+    )
+
+
+joints = {200: RevoluteChainJoint(x_axis, x_axis, RevoluteChainLimits(-pi / 2, pi / 2))}
+session = RevoluteChainSession(arm(origin), joints, {200: 0.0})
+driven = session.drive(RevoluteChainRequest(200, 2 * pi / 3, clamp=True))
+assert driven.active_drive is not None and driven.active_drive.clamped
+assert driven.stops[200].bound == RevoluteChainBound.Upper
+assert driven.freedom.mechanism_dof == 0
+
+released = session.release()
+assert released.coordinates == {200: pi / 2}
+assert released.freedom.mechanism_dof == 1
+edited = evaluate_revolute_chain(arm((0.010, 0, 0)), joints, released.coordinates)
+assert edited.placements[20].translation == (0.010, 0, 0)
+assert edited.placements[20].rotation == released.placements[20].rotation
+```
+
+`session.accepted` provides the latest accepted report. A rejected drive
+raises `RevoluteChainError` with its failure kind and applicable IDs and
+preserves that report for retry. Set `clamp=True` to apply the nearest
+endpoint when a bounded target is outside its interval.
+[Revolute chain contract](docs/adr/0010-open-chain-revolute-drive.md)
+
 ## License
 
 Licensed under either the [MIT License](LICENSE-MIT) or the

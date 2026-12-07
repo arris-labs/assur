@@ -3,15 +3,19 @@ use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
 };
+use std::collections::BTreeMap;
 
 use crate::{
     Assembly, AxisReference, Body, BodyId, ConcentricMate, FloatingComponentFreedom,
     FrameReference, FreedomReport, InconclusiveReason, Mate, MateId, MateReport, MixedAssembly,
     Placements, PlaneReference, PointReference, Pose, PoseError, Reference, ReferenceId,
-    RevoluteMate, ShaftSpinError as SpinError, ShaftSpinRejection, ShaftSpinReport,
-    ShaftSpinSession, ShaftSpinSpec, SignedPointPlaneDistanceMate, SliderCrankCoordinate,
-    SliderCrankDrive, SliderCrankError as LinkageError, SliderCrankRejection, SliderCrankReport,
-    SliderCrankSession, SliderCrankSpec, SliderMate, SolveOptions, SolveReport, Tolerances,
+    RevoluteChainBound, RevoluteChainDrive, RevoluteChainError as ChainError, RevoluteChainJoint,
+    RevoluteChainLimits, RevoluteChainReport, RevoluteChainRequest, RevoluteChainSession,
+    RevoluteChainStop, RevoluteChainTravel, RevoluteMate, ShaftSpinError as SpinError,
+    ShaftSpinRejection, ShaftSpinReport, ShaftSpinSession, ShaftSpinSpec,
+    SignedPointPlaneDistanceMate, SliderCrankCoordinate, SliderCrankDrive,
+    SliderCrankError as LinkageError, SliderCrankRejection, SliderCrankReport, SliderCrankSession,
+    SliderCrankSpec, SliderMate, SolveOptions, SolveReport, Tolerances,
     ValidationError as AssemblyValidationError,
 };
 
@@ -44,6 +48,12 @@ create_exception!(
     SliderCrankRejected,
     PyRuntimeError,
     "A slider-crank drive request left the accepted state intact."
+);
+create_exception!(
+    assur,
+    RevoluteChainError,
+    PyValueError,
+    "Invalid revolute chain evaluation or drive request."
 );
 
 /// Return the translation that moves `moving` to `fixed` with its rotation held.
@@ -491,6 +501,118 @@ impl PySliderCrankSession {
     }
 }
 
+#[pymethods]
+impl RevoluteChainJoint {
+    #[new]
+    #[pyo3(signature = (parent_direction, child_direction, limits=None))]
+    fn new(
+        parent_direction: [f64; 3],
+        child_direction: [f64; 3],
+        limits: Option<&RevoluteChainLimits>,
+    ) -> Self {
+        Self {
+            parent_direction,
+            child_direction,
+            limits: limits.copied(),
+        }
+    }
+
+    #[getter]
+    fn parent_direction(&self) -> (f64, f64, f64) {
+        self.parent_direction.into()
+    }
+
+    #[getter]
+    fn child_direction(&self) -> (f64, f64, f64) {
+        self.child_direction.into()
+    }
+
+    #[getter]
+    fn limits(&self) -> Option<RevoluteChainLimits> {
+        self.limits
+    }
+}
+
+#[pymethods]
+impl RevoluteChainLimits {
+    #[new]
+    fn new(lower: f64, upper: f64) -> Self {
+        Self { lower, upper }
+    }
+}
+
+#[pymethods]
+impl RevoluteChainRequest {
+    #[new]
+    #[pyo3(signature = (mate, target, clamp=false))]
+    fn new(mate: MateId, target: f64, clamp: bool) -> Self {
+        Self {
+            mate,
+            target,
+            clamp,
+        }
+    }
+}
+
+/// Drive one joint at a time in a grounded serial revolute chain.
+#[pyclass(name = "RevoluteChainSession", module = "assur")]
+struct PyRevoluteChainSession {
+    session: RevoluteChainSession,
+}
+
+#[pymethods]
+impl PyRevoluteChainSession {
+    #[new]
+    fn new(
+        py: Python<'_>,
+        assembly: &MixedAssembly,
+        joints: BTreeMap<MateId, RevoluteChainJoint>,
+        coordinates: BTreeMap<MateId, f64>,
+    ) -> PyResult<Self> {
+        match py.detach(|| RevoluteChainSession::new(assembly, &joints, &coordinates)) {
+            Ok(session) => Ok(Self { session }),
+            Err(error) => Err(revolute_chain_error(py, error)?),
+        }
+    }
+
+    /// Return a snapshot of the last accepted state.
+    #[getter]
+    fn accepted(&self) -> RevoluteChainReport {
+        self.session.accepted().clone()
+    }
+
+    /// Drive the selected joint while holding all other accepted coordinates.
+    fn drive(
+        &mut self,
+        py: Python<'_>,
+        request: &RevoluteChainRequest,
+    ) -> PyResult<RevoluteChainReport> {
+        match py.detach(|| self.session.drive(*request).cloned()) {
+            Ok(report) => Ok(report),
+            Err(error) => Err(revolute_chain_error(py, error)?),
+        }
+    }
+
+    /// Clear the drive and restore hard-mate freedom at the accepted placements.
+    fn release(&mut self) -> RevoluteChainReport {
+        self.session.release().clone()
+    }
+}
+
+/// Evaluate a grounded serial revolute chain at explicit joint angles in radians.
+#[pyfunction]
+fn evaluate_revolute_chain(
+    py: Python<'_>,
+    assembly: &MixedAssembly,
+    joints: BTreeMap<MateId, RevoluteChainJoint>,
+    coordinates: BTreeMap<MateId, f64>,
+) -> PyResult<RevoluteChainReport> {
+    match py.detach(|| crate::evaluate_revolute_chain(assembly, &joints, &coordinates)) {
+        Ok(report) => Ok(report),
+        Err(error) => Err(revolute_chain_error(py, error)?),
+    }
+}
+
 #[pyclass(name = "SolveOutcome", eq, frozen, module = "assur")]
 #[derive(Clone, Copy, PartialEq)]
 enum PySolveOutcome {
@@ -749,6 +871,88 @@ fn slider_crank_error(py: Python<'_>, error: LinkageError) -> PyResult<PyErr> {
     Ok(exception)
 }
 
+fn revolute_chain_error(py: Python<'_>, error: ChainError) -> PyResult<PyErr> {
+    use ChainError::*;
+    let mut body = None;
+    let mut reference = None;
+    let mut parent = None;
+    let mut child = None;
+    let mut bound = None;
+    let mut pose_error = None;
+    let (kind, mate) = match error {
+        InvalidAssembly(error) => return validation_error(py, error),
+        EmptyChain => ("empty_chain", None),
+        ExpectedRevoluteMate { mate } => ("expected_revolute_mate", Some(mate)),
+        InvalidMateTopology {
+            mate,
+            parent: parent_id,
+            child: child_id,
+        } => {
+            parent = Some(parent_id);
+            child = Some(child_id);
+            ("invalid_mate_topology", Some(mate))
+        }
+        DisconnectedFreeBody { body: body_id } => {
+            body = Some(body_id);
+            ("disconnected_free_body", None)
+        }
+        MissingJoint { mate } => ("missing_joint", Some(mate)),
+        ExtraJoint { mate } => ("extra_joint", Some(mate)),
+        MissingCoordinate { mate } => ("missing_coordinate", Some(mate)),
+        ExtraCoordinate { mate } => ("extra_coordinate", Some(mate)),
+        NonFiniteCoordinate { mate } => ("nonfinite_coordinate", Some(mate)),
+        InvalidLimits { mate } => ("invalid_limits", Some(mate)),
+        CoordinateOutOfBounds {
+            mate,
+            bound: endpoint,
+        } => {
+            bound = Some(endpoint);
+            ("coordinate_out_of_bounds", Some(mate))
+        }
+        UnknownDriveMate { mate } => ("unknown_drive_mate", Some(mate)),
+        InvalidTarget { mate } => ("invalid_target", Some(mate)),
+        TargetOutOfBounds {
+            mate,
+            bound: endpoint,
+        } => {
+            bound = Some(endpoint);
+            ("target_out_of_bounds", Some(mate))
+        }
+        AmbiguousHalfTurn { mate } => ("ambiguous_half_turn", Some(mate)),
+        InvalidRegistration {
+            mate,
+            reference: reference_id,
+            body: body_id,
+        } => {
+            reference = Some(reference_id);
+            body = Some(body_id);
+            ("invalid_registration", Some(mate))
+        }
+        InvalidPlacement {
+            mate,
+            body: body_id,
+            error,
+        } => {
+            body = Some(body_id);
+            pose_error = Some(error);
+            ("invalid_placement", Some(mate))
+        }
+        UnsatisfiedMate { mate } => ("unsatisfied_mate", Some(mate)),
+        UnsatisfiedTwist { mate } => ("unsatisfied_twist", Some(mate)),
+    };
+    let exception = RevoluteChainError::new_err(error.to_string());
+    let instance = exception.value(py);
+    instance.setattr("kind", kind)?;
+    instance.setattr("mate", mate)?;
+    instance.setattr("body", body)?;
+    instance.setattr("reference", reference)?;
+    instance.setattr("parent", parent)?;
+    instance.setattr("child", child)?;
+    instance.setattr("bound", bound)?;
+    instance.setattr("pose_error", pose_error)?;
+    Ok(exception)
+}
+
 /// Solve same-sense concentric mates from their authored poses.
 ///
 /// The trial budget includes rejected updates. A zero budget measures the
@@ -822,6 +1026,7 @@ fn assur(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(coincident_point_translation, module)?)?;
     module.add_function(wrap_pyfunction!(solve, module)?)?;
     module.add_function(wrap_pyfunction!(solve_mixed, module)?)?;
+    module.add_function(wrap_pyfunction!(evaluate_revolute_chain, module)?)?;
     module.add_class::<Pose>()?;
     module.add_class::<Body>()?;
     module.add_class::<AxisReference>()?;
@@ -852,10 +1057,20 @@ fn assur(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<SliderCrankDrive>()?;
     module.add_class::<SliderCrankCoordinate>()?;
     module.add_class::<SliderCrankRejection>()?;
+    module.add_class::<RevoluteChainJoint>()?;
+    module.add_class::<RevoluteChainLimits>()?;
+    module.add_class::<RevoluteChainRequest>()?;
+    module.add_class::<RevoluteChainBound>()?;
+    module.add_class::<RevoluteChainTravel>()?;
+    module.add_class::<RevoluteChainStop>()?;
+    module.add_class::<RevoluteChainDrive>()?;
+    module.add_class::<RevoluteChainReport>()?;
+    module.add_class::<PyRevoluteChainSession>()?;
     let py = module.py();
     module.add("ValidationError", py.get_type::<ValidationError>())?;
     module.add("ShaftSpinError", py.get_type::<ShaftSpinError>())?;
     module.add("ShaftSpinRejected", py.get_type::<ShaftSpinRejected>())?;
     module.add("SliderCrankError", py.get_type::<SliderCrankError>())?;
-    module.add("SliderCrankRejected", py.get_type::<SliderCrankRejected>())
+    module.add("SliderCrankRejected", py.get_type::<SliderCrankRejected>())?;
+    module.add("RevoluteChainError", py.get_type::<RevoluteChainError>())
 }
